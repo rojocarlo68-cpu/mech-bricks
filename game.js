@@ -494,8 +494,13 @@
       }
     }
     if (phaseBarEl) {
-      const start = structureStartCount || 1;
-      const left = structureCount || 0;
+      let start = structureStartCount || 1;
+      let left = structureCount || 0;
+      if (level().queenBoss && l8Phase === 'hands' && structures.length) {
+        // Ambas manos combinadas (antes structureCount/structureStartCount podían ser los de UNA mano → 0% falso)
+        const t = l8HandsTotals();
+        if (t.start > 0) { start = t.start; left = t.live; }
+      }
       const pct = Math.max(0, Math.min(100, Math.round((left / start) * 100)));
       const label = l8PhaseLabel();
       const fill = phaseBarEl.querySelector('.phase-fill');
@@ -1744,7 +1749,8 @@
       // Never collapse lower while any upper remains
       if (!dualUpperStillUp()) collapseLayer('lower', ds.lower || 0);
       collapseLayer('upper', ds.upper || 0);
-    } else if (localCount > 0 && structureStartCount > 0) {
+    } else if (localCount > 0 && structureStartCount > 0 && !(level().queenBoss && l8Phase === 'hands')) {
+      // L8 manos: sin colapso 50% por mano; se usa el 35% combinado (l8HandsCheckAuto)
       const collapseAt = isL8ArmorRest() ? 0.256 : 0.50; // resto: -20%×3 dureza
       if (localCount <= structureStartCount * collapseAt) collapseLayer(null, structureStartCount);
     }
@@ -2096,6 +2102,44 @@
     }
   }
 
+  // L8 fase manos: total de ladrillos iniciales de AMBAS manos y ladrillos aún en pie (ambas)
+  const L8_HANDS_AUTO_AT = 0.35;
+  let l8HandsAutoDone = false;
+  function l8HandsTotals() {
+    let live = 0, start = 0;
+    for (const S of structures) {
+      if (!S || !S.l8Side) continue;
+      start += (S.structureStartCount | 0) || S.bricks.length;
+      for (const br of S.bricks) if (br.alive && !br.falling && !br.settled) live++;
+    }
+    return { live, start };
+  }
+  function l8HandsActive() {
+    return !!(level().queenBoss && l8Phase === 'hands' && !l8Intro && l8HandsSpawned >= 2 && structures.length >= 2);
+  }
+  /** ≤35% combinado → las manos se desmoronan y se pasa a la cabeza (sin esperar escombros). */
+  function l8HandsCheckAuto() {
+    if (!l8HandsActive() || l8HandsAutoDone || won || gameOver) return false;
+    const t = l8HandsTotals();
+    if (!(t.start > 0) || t.live <= 0) return false;
+    if (t.live > t.start * L8_HANDS_AUTO_AT) return false;
+    l8HandsAutoDone = true;
+    try {
+      for (const S of structures) {
+        if (!S || !S.l8Side) continue;
+        for (const br of S.bricks) {
+          if (!br.alive || br.falling || br.settled) continue;
+          br.falling = true;
+          br.vx = (Math.random() - 0.5) * 0.8;
+          br.vy = 0.2 + Math.random() * 0.5;
+        }
+      }
+      bumpCam(4.2);
+    } catch (_) {}
+    beginL8HeadPhase();
+    return true;
+  }
+
   function maybeWin() {
     if (won || gameOver || outro === 'done' || l6Transit) return;
     if (l8Finale || l8Skel) return;
@@ -2112,6 +2156,8 @@
     const live = countAliveStructureBricks();
     structureCount = live;
     if (live > 0) {
+      // L8 manos: ≤35% combinado (ambas manos) → se destruyen y pasa a cabeza
+      if (l8HandsCheckAuto()) return;
       // Torso: if ≤50% remaining, keep playing until cleared (no early win)
       return;
     }
@@ -3133,6 +3179,7 @@
     l8CamY = 0;
     l8HandsSpawned = 0;
     l8HandSpawnAt = 0;
+    l8HandsAutoDone = false;
     l8Phase = 'idle';
     l8Fade = null;
     l8SpawnBusy = false;
@@ -4461,6 +4508,7 @@
 
 
   function updateL8HandSpawns() {
+    if (l8HandsActive()) { try { if (!l8HandsCheckAuto()) { refreshTotalStructureCount(); if (countAliveStructureBricks() <= 0) maybeWin(); } } catch (_) {} }
     if (!level().queenBoss || l8Phase !== 'hands' || l8Intro) return;
     if (l8HandsSpawned >= 2 || l8SpawnBusy) return;
     if (l8HandsSpawned === 1 && l8HandSpawnAt && performance.now() - l8HandSpawnAt >= 5000) {
