@@ -915,6 +915,12 @@
   let ballSkinImgs = { ballskin: null, ballsilbadora: null };
   let ballAirTrail = [];
   let baseBallR = 6;
+  // Tamaño base único de la bola para TODOS los niveles (1–10): 9.8 px de radio (19.6 px de diámetro),
+  // igual al tamaño normal que ya usaban los Niveles 8, 9 y 10. No depende de brickPx / mechScale.
+  // En Niveles 9 y 10 el efecto 3D (get3DBallDepthScale) sigue encogiendo solo el dibujo.
+  function standardBaseBallR() {
+    return Math.max(5 * 3.92, 12) / 2;
+  }
   function ballSkinOn() { return activeBallSkin != null; }
   function ballRadiusMult() {
     return 1;
@@ -8326,8 +8332,7 @@
     paddleTrail = [];
     bigPaddleUntil = 0;
     ballAirTrail = [];
-    const diameter = Math.max(5 * 3.92, 12);
-    baseBallR = diameter / 2;
+    baseBallR = standardBaseBallR();
     const r = baseBallR * ballRadiusMult();
     ball = {
       r, x: 0, y: 0, vx: 0, vy: 0,
@@ -8669,8 +8674,7 @@
       bigPaddleUntil = 0;
       ballAirTrail = [];
       // Normal ball size (do NOT tie to hand brickPx / placeholder)
-      const diameter = Math.max(5 * 3.92, 12);
-      baseBallR = diameter / 2;
+      baseBallR = standardBaseBallR();
       const r = baseBallR * ballRadiusMult();
       ball = {
         r,
@@ -8914,8 +8918,7 @@
     bigPaddleUntil = 0;
 
     ballAirTrail = [];
-    const diameter = Math.max(brickPx * 3.92, 12);
-    baseBallR = diameter / 2;
+    baseBallR = standardBaseBallR();
     const r = baseBallR * ballRadiusMult();
     ball = {
       r,
