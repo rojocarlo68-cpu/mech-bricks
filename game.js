@@ -3415,6 +3415,9 @@
     structures = [];
     bricks = [];
     grid = new Int32Array(1); grid[0] = -1;
+    // Rejilla vacía coherente: si cols/rows siguen siendo los de la mano, la bola
+    // leería fuera del grid (undefined) y tronaba el loop → congelado.
+    cols = 1; rows = 1;
     brickLayer = null;
     structureCount = 0;
     structureStartCount = 0;
@@ -3436,6 +3439,8 @@
     window.__outroDust = false;
     window.__gotoNext = false;
     clearL8HandStructures();
+    bombs = [];
+    playerBomb = null;
     l8Debris = [];
     if (particles && particles.length > 80) particles = particles.slice(-80);
     l8ExtraDust = [];
@@ -7384,8 +7389,9 @@
         for (let ix = ix0; ix <= ix1; ix++) {
           if (ix < 0 || ix >= cols) continue;
           const id = scanGrid[iy * cols + ix];
-          if (id < 0) continue;
+          if (!(id >= 0)) continue; // celda fuera de la rejilla (undefined) → vacía
           const br = bricks[id];
+          if (!br) continue;
           if (!br.alive || br.falling || br.settled) continue;
           if (!collideCircleAABB(ball.x, ball.y, ball.r, br)) continue;
           if (isLowerBlocked(br)) continue;
@@ -7492,8 +7498,9 @@
               for (let ix = ix0; ix <= ix1; ix++) {
                 if (ix < 0 || ix >= cols) continue;
                 const id = scanGrid[iy * cols + ix];
-                if (id < 0) continue;
+                if (!(id >= 0)) continue;
                 const br = bricks[id];
+                if (!br) continue;
                 if (!br.alive || br.falling || br.settled) continue;
                 if (isLowerBlocked(br)) continue;
                 if (collideCircleAABB(b.x, b.y, b.r, br)) return true;
@@ -8787,8 +8794,9 @@
           for (let ix = ix0; ix <= ix1; ix++) {
             if (ix < 0 || ix >= cols) continue;
             const id = scanGrid[iy * cols + ix];
-            if (id < 0) continue;
+            if (!(id >= 0)) continue;
             const br = bricks[id];
+            if (!br) continue;
             if (!br.alive || br.falling || br.settled) continue;
             if (isLowerBlocked(br)) continue;
             if (collideCircleAABB(b.x, b.y, b.r, br)) return true;
@@ -9300,6 +9308,15 @@
   }
 
   function frame(ts) {
+    try {
+      frameInner(ts);
+    } catch (err) {
+      console.error('frame error', err);
+      requestAnimationFrame(frame);
+    }
+  }
+
+  function frameInner(ts) {
     let dt = Math.min(0.033, (ts - lastTs) / 1000 || 0.016);
     lastTs = ts;
     if (hitStopT > 0) {
