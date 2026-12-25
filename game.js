@@ -25,7 +25,25 @@
       mechScale: 0.88,
       paddleScale: 1.0, groundFrac: 0.93, dodge: false,
     },
-    { id: 2, name: 'Nivel 2', mech: 'mech-level2.png', bg: 'bg-level2.jpg', paddleScale: 0.98, groundFrac: 0.80, dodge: false, irregularBricks: true },
+    {
+      id: 2, name: 'Nivel 2', mech: 'mech-level2.png', bg: 'bg-level2.jpg',
+      spriteAnim: true,
+      animFrames: [
+        { src: 'mech-level2.png?v=109',        offsetX: 216 },
+        { src: 'mech-level2-step-r.png?v=109', offsetX: 0 },
+        { src: 'mech-level2-step-l.png?v=109', offsetX: 0 },
+        { src: 'mech-level2-combat.png?v=109', offsetX: 0 },
+      ],
+      animVirtW: 1192, animVirtH: 1520,
+      animCols: 72, animRows: 92,
+      animSpeedFrac: 0.155, animSpeedMin: 52, animSpeedMax: 94,
+      animStepPeriod: 0.21,
+      animHoldDur: 0.95,
+      animHoldMin: 3.1, animHoldMax: 4.7,
+      animBobAmp: 3.2,
+      mechScale: 0.88,
+      paddleScale: 0.98, groundFrac: 0.80, dodge: false, irregularBricks: true,
+    },
     { id: 3, name: 'Nivel 3', mech: 'mech-level3.png', bg: 'bg-level2.jpg', paddleScale: 0.98, groundFrac: 0.80, dodge: true, mechScale: 0.7, irregularBricks: true },
     { id: 4, name: 'Nivel 4', mech: 'mech-level4.png', bg: 'bg-level4.jpg', paddleScale: 0.96, groundFrac: 0.84, dodge: true, fly: true, mechScale: 0.75, irregularBricks: true },
     { id: 5, name: 'Nivel 5', mech: 'mech-level5.png', bg: 'bg-level5.jpg', paddleScale: 0.921, groundFrac: 0.90, dodge: true, fly: true, mechScale: 0.92, irregularBricks: true, ballSpeed: 1.02 },
@@ -4900,7 +4918,7 @@
   // ═══════════════════════════════════════════════════════════════════════════
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // SPRITE-ANIMATED GROUNDED MECH (Nivel 1 — 4 frames, daño persistente +
+  // SPRITE-ANIMATED GROUNDED MECH (Niveles 1 y 2 — 4 frames, daño persistente +
   // física estructural de soporte / colapso en torre, bola 2D tradicional)
   // ═══════════════════════════════════════════════════════════════════════════
   const SA_C = 76, SA_R = 90;
@@ -4933,7 +4951,7 @@
   }
 
   function saBuildPack(fit, ox, oy) {
-    const C = SA_C, R = SA_R, N = C * R;
+    const C = level().animCols || SA_C, R = level().animRows || SA_R, N = C * R;
     const F = saFrameData.length;
     const vw = saFrameData[0].w, vh = saFrameData[0].h;
     const cs = Math.min((vw * fit) / C, (vh * fit) / R);
@@ -5033,8 +5051,8 @@
       t: 0,
       stepT: 0,
       stepIdx: 0,
-      nextSwingIn: 3.6 + Math.random() * 1.4,
-      swingDur: 1.05,
+      nextSwingIn: (level().animHoldMin || 3.6) + Math.random() * Math.max(0.4, (level().animHoldMax || 5.0) - (level().animHoldMin || 3.6)),
+      swingDur: level().animHoldDur || 1.05,
       velX: 0,
     };
 
@@ -5224,9 +5242,12 @@
 
     sa.t += dt;
     if (sa.state === 'patrol') {
-      const targetSpeed = Math.max(36, Math.min(68, W * 0.11));
+      const sMin = level().animSpeedMin || 36;
+      const sMax = level().animSpeedMax || 68;
+      const sFrac = level().animSpeedFrac || 0.11;
+      const targetSpeed = Math.max(sMin, Math.min(sMax, W * sFrac));
       const desiredV = sa.dir * targetSpeed;
-      sa.velX += (desiredV - sa.velX) * Math.min(1, dt * 6.5);
+      sa.velX += (desiredV - sa.velX) * Math.min(1, dt * 7.2);
       structureDX += sa.velX * dt;
 
       if (structureDX <= minDX) {
@@ -5239,8 +5260,9 @@
         sa.velX = -Math.abs(sa.velX) * 0.35;
       }
 
-      // Heavy-mech 4-beat stride cycle: neutral -> step-r -> neutral -> step-l
-      const stepPeriod = 0.27;
+      // 4-beat stride cycle: neutral -> step-r -> neutral -> step-l
+      const stepPeriod = level().animStepPeriod || 0.27;
+      const bobAmp = level().animBobAmp || 2.6;
       sa.stepT += dt;
       if (sa.stepT >= stepPeriod) {
         sa.stepT -= stepPeriod;
@@ -5250,7 +5272,7 @@
       }
       // Subtle weighty step bob (lift mid-stride, plant on footfall)
       const stridePhase = (sa.stepT / stepPeriod) * Math.PI;
-      structureDY = (sa.stepIdx === 1 || sa.stepIdx === 3) ? -Math.sin(stridePhase) * 2.6 : Math.sin(stridePhase) * 0.6;
+      structureDY = (sa.stepIdx === 1 || sa.stepIdx === 3) ? -Math.sin(stridePhase) * bobAmp : Math.sin(stridePhase) * 0.6;
 
       sa.nextSwingIn -= dt;
       if (sa.nextSwingIn <= 0) {
@@ -5268,7 +5290,9 @@
         sa.t = 0;
         sa.stepT = 0;
         sa.stepIdx = 0;
-        sa.nextSwingIn = 4.2 + Math.random() * 1.8;
+        const hMin = level().animHoldMin || 4.2;
+        const hMax = level().animHoldMax || 6.0;
+        sa.nextSwingIn = hMin + Math.random() * Math.max(0.4, hMax - hMin);
         saSetFrame(0);
       }
     }
