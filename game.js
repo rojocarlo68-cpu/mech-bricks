@@ -100,7 +100,22 @@
       animCoreRect: { u0: 0.40, u1: 0.60, v0: 0.34, v1: 0.62 },
       paddleScale: 0.921, groundFrac: 0.90, dodge: true, fly: true, mechScale: 0.92, irregularBricks: true, ballSpeed: 1.02,
     },
-    { id: 6, name: 'Nivel 6', mech: 'mech-level6.png', bg: 'bg-level6.jpg', bgB: 'bg-level6b.jpg', bgC: 'bg-level6c.jpg', waves: 3, paddleScale: 0.8846, groundFrac: 0.88, dodge: true, jump: true, mechScale: 0.45, irregularBricks: true, ballSpeed: 1.0404, brickDamageMult: 1.2 },
+    {
+      id: 6, name: 'Nivel 6', mech: 'mech-level6.png', bg: 'bg-level6.jpg', bgB: 'bg-level6b.jpg', bgC: 'bg-level6c.jpg',
+      spriteAnim: true,
+      animMode: 'hopper',
+      anchorMode: 'ground',
+      animFrames: [
+        { src: 'mech-level6.png?v=114',        offsetX: 80, offsetY: 15 },
+        { src: 'mech-level6-lean-r.png?v=114', offsetX: 0,  offsetY: 0 },
+        { src: 'mech-level6-lean-l.png?v=114', offsetX: 0,  offsetY: 0 },
+        { src: 'mech-level6-guard.png?v=114',  offsetX: 0,  offsetY: 0 },
+      ],
+      animVirtW: 1158, animVirtH: 1364,
+      animCols: 68, animRows: 84,
+      animHoldMin: 3.0, animHoldMax: 4.8, animHoldDur: 1.05,
+      waves: 3, paddleScale: 0.8846, groundFrac: 0.88, dodge: true, jump: true, mechScale: 0.45, irregularBricks: true, ballSpeed: 1.0404, brickDamageMult: 1.2,
+    },
     { id: 7, name: 'Nivel 7', mech: 'mech-level7-upper.png', mechLower: 'mech-level7-lower.png', bg: 'bg-level7.jpg', dualLayer: true, irregularBricks: true, mechScale: 1.24, paddleScale: 0.86, groundFrac: 0.88, dodge: true, ballSpeed: 1.05, brickDamageMult: 1.25 },
     // Levels ≥8: harder scale (~−2% paddle, +2% ball vs L7 cascade). L8 = Queen, L9 = Warden (último nivel).
     { id: 8, name: 'Nivel 8', mech: 'mech-level8-hand-l.png', queen: 'mech-level8-queen.png', queenUnder: 'mech-level8-queen-under.png', handL: 'mech-level8-hand-l.png', handR: 'mech-level8-hand-r.png', bg: 'bg-level8.jpg', queenBoss: true, irregularBricks: true, mechScale: 0.58, paddleScale: 0.8259, groundFrac: 0.82, dodge: true, ballSpeed: 1.0924, brickDamageMult: 1.3 },
@@ -1938,14 +1953,16 @@
     let n = 0;
     if (structures.length) {
       for (const S of structures) {
+        const vm = S.sa ? S.sa.vis[S.sa.active] : null;
         for (const br of S.bricks) {
-          if (br.alive && !br.falling && !br.settled) n++;
+          if (br.alive && !br.falling && !br.settled && (!vm || vm[br.key])) n++;
         }
       }
       return n;
     }
+    const vm = sa ? sa.vis[sa.active] : null;
     for (const br of bricks) {
-      if (br.alive && !br.falling && !br.settled) n++;
+      if (br.alive && !br.falling && !br.settled && (!vm || vm[br.key])) n++;
     }
     return n;
   }
@@ -2005,6 +2022,7 @@
       structureDX, structureDVX, structureDY, structureDVY,
       structureAngle, structureAV, jumpPhase, jumpCooldown, jumpTargetDX,
       structureCount, structureStartCount, minIy, maxIy,
+      sa,
     };
   }
 
@@ -2035,6 +2053,7 @@
     structureStartCount = S.structureStartCount;
     minIy = S.minIy;
     maxIy = S.maxIy;
+    sa = S.sa || null;
   }
 
   function writeBackStructure(S) {
@@ -2062,13 +2081,15 @@
     S.jumpTargetDX = jumpTargetDX;
     // Persist live standing-brick count for this structure (not the multi-S total)
     let local = 0;
+    const vm = sa ? sa.vis[sa.active] : null;
     for (const br of bricks) {
-      if (br.alive && !br.falling && !br.settled) local++;
+      if (br.alive && !br.falling && !br.settled && (!vm || vm[br.key])) local++;
     }
     S.structureCount = local;
     S.structureStartCount = structureStartCount;
     S.minIy = minIy;
     S.maxIy = maxIy;
+    S.sa = sa;
   }
 
   function refreshTotalStructureCount() {
@@ -2080,8 +2101,9 @@
     let total = 0;
     for (const S of structures) {
       let local = 0;
+      const vm = S.sa ? S.sa.vis[S.sa.active] : null;
       for (const br of S.bricks) {
-        if (br.alive && !br.falling && !br.settled) local++;
+        if (br.alive && !br.falling && !br.settled && (!vm || vm[br.key])) local++;
       }
       S.structureCount = local;
       total += local;
@@ -2427,6 +2449,11 @@
 
   function buildStructureInstance(opts) {
     opts = opts || {};
+    const useSA = !!(opts.useSpriteAnim && level().spriteAnim && saFrameData);
+    if (useSA) {
+      imgW = saFrameData[0].w;
+      imgH = saFrameData[0].h;
+    }
     const pad = 12;
     const paddleSpace = 92;
     const availW = W - pad * 2;
@@ -2440,7 +2467,23 @@
     const yBias = level().fly ? 0.28 : 0.55;
     const oy = pad + 6 + Math.max(0, unusedH * yBias);
 
-    fillBricksFromImage(fit, ox, oy);
+    if (useSA) {
+      const pack = saBuildPack(fit, ox, oy);
+      bricks = pack.bricks;
+      grid = pack.grid;
+      cols = pack.cols; rows = pack.rows; cell = pack.cell;
+      cellScreen = pack.cellScreen; brickPx = pack.brickPx;
+      originX = pack.originX; originY = pack.originY; fitScale = pack.fitScale;
+      groundY = pack.groundY; minIy = pack.minIy; maxIy = pack.maxIy;
+      brickLayer = pack.brickLayer;
+      saRebuildGrid();
+      structureCount = sa.frameTotals[sa.active];
+      structureStartCount = structureCount;
+      sa.dir = opts.side === 'left' ? 1 : -1;
+    } else {
+      sa = null;
+      fillBricksFromImage(fit, ox, oy);
+    }
 
     const mechW = imgW * fitScale;
     const side = opts.side || 'right';
@@ -2551,7 +2594,7 @@
 
   function spawnL6Wave(wave) {
     const side = wave === 2 ? (Math.random() < 0.5 ? 'left' : 'right') : (structures[0] && structures[0].structureDX > 0 ? 'left' : 'right');
-    const S = buildStructureInstance({ side });
+    const S = buildStructureInstance({ side, useSpriteAnim: true });
     if (wave === 2) {
       structures = [S];
       applyStructure(S);
@@ -5331,7 +5374,11 @@
       canonicalLive = 0;
     }
 
-    structureCount = activeLive;
+    if (structures.length) {
+      refreshTotalStructureCount();
+    } else {
+      structureCount = activeLive;
+    }
     if (detached > 80) {
       bumpCam(Math.min(7, detached / 70));
       try { sfxCollapse(); } catch (_) {}
@@ -5371,7 +5418,19 @@
   }
 
   function updateSpriteAnim(dt) {
-    if (!level().spriteAnim || !sa || paused || won || gameOver || outro || structureCount <= 0) return;
+    if (!level().spriteAnim || paused || won || gameOver || outro || l6Transit) return;
+    if (structures.length) {
+      eachStructure(() => {
+        if (sa && structureCount > 0) updateSpriteAnimOnCurrent(dt);
+      });
+      return;
+    }
+    if (!sa || structureCount <= 0) return;
+    updateSpriteAnimOnCurrent(dt);
+  }
+
+  function updateSpriteAnimOnCurrent(dt) {
+    if (!sa || structureCount <= 0) return;
     const pad = 10;
     const leftEdge0 = originX + sa.minIx * cellScreen;
     const rightEdge0 = originX + (sa.maxIx + 1) * cellScreen;
@@ -5379,6 +5438,77 @@
     const maxDX = Math.max(0, (W - pad) - rightEdge0);
 
     sa.t += dt;
+    if (level().animMode === 'hopper') {
+      structureAngle = 0;
+      const onGround = jumpPhase === 'ground' && structureDY >= -0.5;
+      const hMin = level().animHoldMin || 3.0;
+      const hMax = level().animHoldMax || 4.8;
+
+      if (sa.state === 'guard_hold') {
+        if (!onGround) {
+          sa.state = 'patrol';
+          sa.t = 0;
+        } else {
+          structureDVX *= Math.max(0, 1 - dt * 10);
+          saSetFrame(3);
+          if (sa.t >= sa.swingDur) {
+            sa.state = 'patrol';
+            sa.t = 0;
+            sa.nextSwingIn = hMin + Math.random() * Math.max(0.4, hMax - hMin);
+            saSetFrame(0);
+          }
+          applyStructureOffset();
+          return;
+        }
+      }
+
+      // Patrol / energetic chess-pawn hopping synced with horizontal dodging
+      if (onGround) {
+        sa.nextSwingIn -= dt;
+        if (sa.nextSwingIn <= 0) {
+          sa.state = 'guard_hold';
+          sa.t = 0;
+          structureDVX *= 0.2;
+          jumpCooldown = Math.max(jumpCooldown, sa.swingDur * 0.9);
+          saSetFrame(3);
+          applyStructureOffset();
+          return;
+        }
+        // Trigger proactive chess-pawn hop when ready on ground
+        if (jumpCooldown <= 0) {
+          const margin = 24;
+          if (structureDX <= minDX + margin) sa.dir = 1;
+          else if (structureDX >= maxDX - margin) sa.dir = -1;
+          else if (Math.random() < 0.28) sa.dir = -sa.dir;
+
+          const hopDist = 68 + Math.random() * 58;
+          jumpTargetDX = Math.max(minDX, Math.min(maxDX, structureDX + sa.dir * hopDist));
+          if (Math.abs(jumpTargetDX - structureDX) < 26) {
+            sa.dir = -sa.dir;
+            jumpTargetDX = Math.max(minDX, Math.min(maxDX, structureDX + sa.dir * hopDist));
+          }
+          const heightPx = 34 + Math.random() * 24;
+          structureDVY = -Math.sqrt(Math.max(8, 2 * G * heightPx));
+          structureDVX = Math.max(-4.0, Math.min(4.0, (jumpTargetDX - structureDX) / 18));
+          jumpPhase = 'up';
+          jumpCooldown = 0.62 + Math.random() * 0.45;
+        }
+      }
+
+      // Pose selection: lean-r when hopping/moving right, lean-l when left, upright on pause/landing
+      if (jumpPhase !== 'ground' || structureDY < -0.5) {
+        if (structureDVX > 0.14) saSetFrame(1);
+        else if (structureDVX < -0.14) saSetFrame(2);
+        else saSetFrame(0);
+      } else {
+        if (structureDVX > 0.55) saSetFrame(1);
+        else if (structureDVX < -0.55) saSetFrame(2);
+        else saSetFrame(0);
+      }
+
+      applyStructureOffset();
+      return;
+    }
     if (level().animMode === 'flyer') {
       const sMin = level().animSpeedMin || 46;
       const sMax = level().animSpeedMax || 84;
@@ -7922,6 +8052,30 @@
       };
     },
     saSetFrame(f) { if (!sa) return false; saSetFrame(f); return sa.active; },
+    l6Info() {
+      return {
+        wave: l6Wave, phase: l6Phase, bg: level().bg,
+        structures: structures.length,
+        rooks: l6RooksSpawned, knights: l6ChessSpawned,
+        transit: l6Transit, outro, won,
+        jumpPhase, dy: structureDY, dx: structureDX,
+        saActive: structures.length ? structures.map((s) => (s.sa ? s.sa.active : null)) : (sa ? [sa.active] : []),
+      };
+    },
+    l6ForceWaveClear() {
+      if (structures.length) {
+        eachStructure(() => {
+          for (const br of bricks) { br.alive = false; br.falling = false; br.settled = false; }
+        });
+        refreshTotalStructureCount();
+      } else {
+        for (const br of bricks) { br.alive = false; br.falling = false; br.settled = false; }
+        structureCount = 0;
+      }
+      updateHud();
+      maybeWin();
+      return { wave: l6Wave, phase: l6Phase, outro, transit: l6Transit, won };
+    },
     saDestroyBand(iyMin, iyMax) {
       if (!sa) return 0;
       const vm = sa.vis[sa.active];
