@@ -116,7 +116,30 @@
       animHoldMin: 3.0, animHoldMax: 4.8, animHoldDur: 1.05,
       waves: 3, paddleScale: 0.8846, groundFrac: 0.88, dodge: true, jump: true, mechScale: 0.45, irregularBricks: true, ballSpeed: 1.0404, brickDamageMult: 1.2,
     },
-    { id: 7, name: 'Nivel 7', mech: 'mech-level7-upper.png', mechLower: 'mech-level7-lower.png', bg: 'bg-level7.jpg', dualLayer: true, irregularBricks: true, mechScale: 1.24, paddleScale: 0.86, groundFrac: 0.88, dodge: true, ballSpeed: 1.05, brickDamageMult: 1.25 },
+    {
+      id: 7, name: 'Nivel 7', mech: 'mech-level7-upper.png', mechLower: 'mech-level7-lower.png', bg: 'bg-level7.jpg',
+      dualLayer: true,
+      spriteAnim: true,
+      anchorMode: 'ground',
+      animFrames: [
+        { src: 'mech-level7-upper.png?v=115',         offsetX: 83, offsetY: 15, w: 768, h: 1152 },
+        { src: 'mech-level7-upper-step-r.png?v=115',  offsetX: 0,  offsetY: 0 },
+        { src: 'mech-level7-upper-step-l.png?v=115',  offsetX: 0,  offsetY: 0 },
+        { src: 'mech-level7-upper-command.png?v=115', offsetX: 0,  offsetY: 0 },
+      ],
+      animLowerFrames: [
+        { src: 'mech-level7-lower.png?v=115',         offsetX: 90, offsetY: 15, w: 768, h: 1152 },
+        { src: 'mech-level7-lower-step-r.png?v=115',  offsetX: 0,  offsetY: 0 },
+        { src: 'mech-level7-lower-step-l.png?v=115',  offsetX: 0,  offsetY: 0 },
+        { src: 'mech-level7-lower-command.png?v=115', offsetX: 0,  offsetY: 0 },
+      ],
+      animVirtW: 960, animVirtH: 1180,
+      animCols: 68, animRows: 84,
+      animSpeedMin: 34, animSpeedMax: 62, animSpeedFrac: 0.10,
+      animStepPeriod: 0.30, animBobAmp: 2.2,
+      animHoldMin: 3.4, animHoldMax: 5.2, animHoldDur: 1.15,
+      irregularBricks: true, mechScale: 1.24, paddleScale: 0.86, groundFrac: 0.88, dodge: true, ballSpeed: 1.05, brickDamageMult: 1.25,
+    },
     // Levels ≥8: harder scale (~−2% paddle, +2% ball vs L7 cascade). L8 = Queen, L9 = Warden (último nivel).
     { id: 8, name: 'Nivel 8', mech: 'mech-level8-hand-l.png', queen: 'mech-level8-queen.png', queenUnder: 'mech-level8-queen-under.png', handL: 'mech-level8-hand-l.png', handR: 'mech-level8-hand-r.png', bg: 'bg-level8.jpg', queenBoss: true, irregularBricks: true, mechScale: 0.58, paddleScale: 0.8259, groundFrac: 0.82, dodge: true, ballSpeed: 1.0924, brickDamageMult: 1.3 },
     // Nivel 9 — Mactronic Warden: mech de SPRITESHEET (4 frames) sobre rejilla canónica con daño persistente.
@@ -1953,16 +1976,14 @@
     let n = 0;
     if (structures.length) {
       for (const S of structures) {
-        const vm = S.sa ? S.sa.vis[S.sa.active] : null;
         for (const br of S.bricks) {
-          if (br.alive && !br.falling && !br.settled && (!vm || vm[br.key])) n++;
+          if (br.alive && !br.falling && !br.settled && (!S.sa || saVisFor(S.sa, br)[br.key])) n++;
         }
       }
       return n;
     }
-    const vm = sa ? sa.vis[sa.active] : null;
     for (const br of bricks) {
-      if (br.alive && !br.falling && !br.settled && (!vm || vm[br.key])) n++;
+      if (br.alive && !br.falling && !br.settled && (!sa || saVisFor(sa, br)[br.key])) n++;
     }
     return n;
   }
@@ -2081,9 +2102,8 @@
     S.jumpTargetDX = jumpTargetDX;
     // Persist live standing-brick count for this structure (not the multi-S total)
     let local = 0;
-    const vm = sa ? sa.vis[sa.active] : null;
     for (const br of bricks) {
-      if (br.alive && !br.falling && !br.settled && (!vm || vm[br.key])) local++;
+      if (br.alive && !br.falling && !br.settled && (!sa || saVisFor(sa, br)[br.key])) local++;
     }
     S.structureCount = local;
     S.structureStartCount = structureStartCount;
@@ -2101,9 +2121,8 @@
     let total = 0;
     for (const S of structures) {
       let local = 0;
-      const vm = S.sa ? S.sa.vis[S.sa.active] : null;
       for (const br of S.bricks) {
-        if (br.alive && !br.falling && !br.settled && (!vm || vm[br.key])) local++;
+        if (br.alive && !br.falling && !br.settled && (!S.sa || saVisFor(S.sa, br)[br.key])) local++;
       }
       S.structureCount = local;
       total += local;
@@ -5025,30 +5044,70 @@
   const SA_C = 76, SA_R = 90;
   let sa = null;
   let saFrameData = null;
+  let saLowerFrameData = null;
   const saFrameCache = {};
+  const saLowerFrameCache = {};
+
+  function saVisFor(s, br, f) {
+    const fi = f != null ? f : s.active;
+    if (s.dual && br && br.layer === 'lower') return s.visLower[fi];
+    return s.vis[fi];
+  }
+  function saColFor(s, br, f) {
+    const fi = f != null ? f : s.active;
+    if (s.dual && br && br.layer === 'lower') return s.colLower[fi];
+    return s.col[fi];
+  }
+  function saLayersFor(s, br) {
+    if (s.dual && br && br.layer === 'lower') return s.layersLower;
+    return s.layers;
+  }
 
   async function loadSpriteAnimAssets() {
     const lid = level().id;
     const vw = level().animVirtW || 980;
     const vh = level().animVirtH || 1168;
-    if (saFrameCache[lid]) {
+    const isDual = !!(level().dualLayer && level().animLowerFrames);
+    if (saFrameCache[lid] && (!isDual || saLowerFrameCache[lid])) {
       saFrameData = saFrameCache[lid];
+      saLowerFrameData = isDual ? saLowerFrameCache[lid] : null;
       imgW = vw; imgH = vh; imgData = saFrameData[0].data;
       return;
     }
+    const packList = async (defs) => {
+      const imgs = await Promise.all(defs.map((d) => loadImg(d.src)));
+      return imgs.map((img, i) => {
+        const off = document.createElement('canvas');
+        off.width = vw; off.height = vh;
+        const c = off.getContext('2d', { willReadFrequently: true });
+        c.clearRect(0, 0, vw, vh);
+        const dx = defs[i].offsetX || 0;
+        const dy = defs[i].offsetY || 0;
+        if (defs[i].w && defs[i].h) {
+          c.drawImage(img, dx, dy, defs[i].w, defs[i].h);
+        } else {
+          c.drawImage(img, dx, dy);
+        }
+        return { w: vw, h: vh, data: c.getImageData(0, 0, vw, vh).data };
+      });
+    };
     const defs = level().animFrames || [];
-    const imgs = await Promise.all(defs.map((d) => loadImg(d.src)));
-    const packed = imgs.map((img, i) => {
-      const off = document.createElement('canvas');
-      off.width = vw; off.height = vh;
-      const c = off.getContext('2d', { willReadFrequently: true });
-      c.clearRect(0, 0, vw, vh);
-      c.drawImage(img, defs[i].offsetX || 0, defs[i].offsetY || 0);
-      return { w: vw, h: vh, data: c.getImageData(0, 0, vw, vh).data };
-    });
-    saFrameCache[lid] = packed;
-    saFrameData = packed;
-    imgW = vw; imgH = vh; imgData = packed[0].data;
+    if (isDual) {
+      const [packedU, packedL] = await Promise.all([
+        packList(defs),
+        packList(level().animLowerFrames || []),
+      ]);
+      saFrameCache[lid] = packedU;
+      saLowerFrameCache[lid] = packedL;
+      saFrameData = packedU;
+      saLowerFrameData = packedL;
+    } else {
+      const packed = await packList(defs);
+      saFrameCache[lid] = packed;
+      saFrameData = packed;
+      saLowerFrameData = null;
+    }
+    imgW = vw; imgH = vh; imgData = saFrameData[0].data;
   }
 
   function saBuildPack(fit, ox, oy) {
@@ -5057,96 +5116,134 @@
     const vw = saFrameData[0].w, vh = saFrameData[0].h;
     const cs = Math.min((vw * fit) / C, (vh * fit) / R);
     const actualOx = (W - C * cs) / 2;
-    const vis = [], col = [], frameTotals = [];
-    for (let f = 0; f < F; f++) {
-      const d = saFrameData[f].data;
-      const m = new Uint8Array(N);
-      const rgb = new Uint8Array(N * 3);
-      let fTot = 0;
-      for (let j = 0; j < R; j++) {
-        const y0 = Math.floor((j * vh) / R);
-        const y1 = Math.min(vh, Math.max(y0 + 1, Math.floor(((j + 1) * vh) / R)));
-        for (let i = 0; i < C; i++) {
-          const x0 = Math.floor((i * vw) / C);
-          const x1 = Math.min(vw, Math.max(x0 + 1, Math.floor(((i + 1) * vw) / C)));
-          let n = 0, tot = 0, r = 0, g = 0, b = 0;
-          for (let y = y0; y < y1; y++) {
-            let p = (y * vw + x0) * 4;
-            for (let x = x0; x < x1; x++, p += 4) {
-              tot++;
-              if (d[p + 3] < 40) continue;
-              n++; r += d[p]; g += d[p + 1]; b += d[p + 2];
+    const isDual = !!(level().dualLayer && saLowerFrameData && saLowerFrameData.length === F);
+
+    const sampleFrames = (frameArr) => {
+      const vis = [], col = [], frameTotals = [];
+      for (let f = 0; f < F; f++) {
+        const d = frameArr[f].data;
+        const m = new Uint8Array(N);
+        const rgb = new Uint8Array(N * 3);
+        let fTot = 0;
+        for (let j = 0; j < R; j++) {
+          const y0 = Math.floor((j * vh) / R);
+          const y1 = Math.min(vh, Math.max(y0 + 1, Math.floor(((j + 1) * vh) / R)));
+          for (let i = 0; i < C; i++) {
+            const x0 = Math.floor((i * vw) / C);
+            const x1 = Math.min(vw, Math.max(x0 + 1, Math.floor(((i + 1) * vw) / C)));
+            let n = 0, tot = 0, r = 0, g = 0, b = 0;
+            for (let y = y0; y < y1; y++) {
+              let p = (y * vw + x0) * 4;
+              for (let x = x0; x < x1; x++, p += 4) {
+                tot++;
+                if (d[p + 3] < 40) continue;
+                n++; r += d[p]; g += d[p + 1]; b += d[p + 2];
+              }
+            }
+            if (tot > 0 && n / tot >= 0.32) {
+              const k = j * C + i;
+              m[k] = 1;
+              rgb[k * 3] = (r / n) | 0;
+              rgb[k * 3 + 1] = (g / n) | 0;
+              rgb[k * 3 + 2] = (b / n) | 0;
+              fTot++;
             }
           }
-          if (tot > 0 && n / tot >= 0.32) {
-            const k = j * C + i;
-            m[k] = 1;
-            rgb[k * 3] = (r / n) | 0;
-            rgb[k * 3 + 1] = (g / n) | 0;
-            rgb[k * 3 + 2] = (b / n) | 0;
-            fTot++;
-          }
         }
+        vis.push(m);
+        col.push(rgb);
+        frameTotals.push(fTot);
       }
-      vis.push(m);
-      col.push(rgb);
-      frameTotals.push(fTot);
-    }
+      return { vis, col, frameTotals };
+    };
 
-    const list = [];
-    let pMinIy = R, pMaxIy = 0;
-    let pMinIx = C, pMaxIx = 0;
-    for (let k = 0; k < N; k++) {
-      let f0 = -1;
-      for (let f = 0; f < F; f++) if (vis[f][k]) { f0 = f; break; }
-      if (f0 < 0) continue;
-      const ix = k % C, iy = (k / C) | 0;
-      if (iy < pMinIy) pMinIy = iy;
-      if (iy > pMaxIy) pMaxIy = iy;
-      if (ix < pMinIx) pMinIx = ix;
-      if (ix > pMaxIx) pMaxIx = ix;
-      const bx = actualOx + ix * cs;
-      const by = oy + iy * cs;
-      list.push({
-        ix, iy, key: k,
-        baseX: bx, baseY: by,
-        x: bx, y: by, w: cs, h: cs,
-        color: `rgb(${col[f0][k * 3]},${col[f0][k * 3 + 1]},${col[f0][k * 3 + 2]})`,
-        hp: 1, maxHp: 1,
-        alive: true, falling: false, settled: false, vx: 0, vy: 0,
-        layer: null,
-      });
-    }
-
-    // Pre-render one crisp brick layer canvas per animation frame (all share damage state)
-    const layers = [];
-    for (let f = 0; f < F; f++) {
-      const cv = makeBrickLayerCanvas();
-      const lc = cv.getContext('2d');
-      for (let i = 0; i < list.length; i++) {
-        const br = list[i];
-        if (!vis[f][br.key]) continue;
-        const c3 = br.key * 3;
-        const fillCol = `rgb(${col[f][c3]},${col[f][c3 + 1]},${col[f][c3 + 2]})`;
-        lc.fillStyle = fillCol;
-        lc.fillRect(br.baseX - 0.35, br.baseY - 0.35, br.w + 0.7, br.h + 0.7);
-        lc.strokeStyle = 'rgba(0,0,0,0.32)';
-        lc.lineWidth = 0.75;
-        lc.strokeRect(br.baseX + 0.25, br.baseY + 0.25, Math.max(1, br.w - 0.5), Math.max(1, br.h - 0.5));
+    const buildLayerBricks = (vis, col, layerName) => {
+      const list = [];
+      let bMinIy = R, bMaxIy = 0, bMinIx = C, bMaxIx = 0;
+      for (let k = 0; k < N; k++) {
+        let f0 = -1;
+        for (let f = 0; f < F; f++) if (vis[f][k]) { f0 = f; break; }
+        if (f0 < 0) continue;
+        const ix = k % C, iy = (k / C) | 0;
+        if (iy < bMinIy) bMinIy = iy;
+        if (iy > bMaxIy) bMaxIy = iy;
+        if (ix < bMinIx) bMinIx = ix;
+        if (ix > bMaxIx) bMaxIx = ix;
+        const bx = actualOx + ix * cs;
+        const by = oy + iy * cs;
+        list.push({
+          ix, iy, key: k,
+          baseX: bx, baseY: by,
+          x: bx, y: by, w: cs, h: cs,
+          color: `rgb(${col[f0][k * 3]},${col[f0][k * 3 + 1]},${col[f0][k * 3 + 2]})`,
+          hp: 1, maxHp: 1,
+          alive: true, falling: false, settled: false, vx: 0, vy: 0,
+          layer: layerName,
+        });
       }
-      layers.push(cv);
+      const layers = [];
+      for (let f = 0; f < F; f++) {
+        const cv = makeBrickLayerCanvas();
+        const lc = cv.getContext('2d');
+        for (let i = 0; i < list.length; i++) {
+          const br = list[i];
+          if (!vis[f][br.key]) continue;
+          const c3 = br.key * 3;
+          const fillCol = `rgb(${col[f][c3]},${col[f][c3 + 1]},${col[f][c3 + 2]})`;
+          lc.fillStyle = fillCol;
+          lc.fillRect(br.baseX - 0.35, br.baseY - 0.35, br.w + 0.7, br.h + 0.7);
+          lc.strokeStyle = 'rgba(0,0,0,0.32)';
+          lc.lineWidth = 0.75;
+          lc.strokeRect(br.baseX + 0.25, br.baseY + 0.25, Math.max(1, br.w - 0.5), Math.max(1, br.h - 0.5));
+        }
+        layers.push(cv);
+      }
+      return { list, layers, minIy: bMinIy, maxIy: bMaxIy, minIx: bMinIx, maxIx: bMaxIx };
+    };
+
+    const upperSample = sampleFrames(saFrameData);
+    const upperBuilt = buildLayerBricks(upperSample.vis, upperSample.col, isDual ? 'upper' : null);
+
+    let list = upperBuilt.list;
+    let pMinIy = upperBuilt.minIy, pMaxIy = upperBuilt.maxIy;
+    let pMinIx = upperBuilt.minIx, pMaxIx = upperBuilt.maxIx;
+    let lowerSample = null, lowerBuilt = null;
+    let pGridLower = null, pGridUpper = null;
+
+    if (isDual) {
+      lowerSample = sampleFrames(saLowerFrameData);
+      lowerBuilt = buildLayerBricks(lowerSample.vis, lowerSample.col, 'lower');
+      list = lowerBuilt.list.concat(upperBuilt.list);
+      pMinIy = Math.min(lowerBuilt.minIy, upperBuilt.minIy);
+      pMaxIy = Math.max(lowerBuilt.maxIy, upperBuilt.maxIy);
+      pMinIx = Math.min(lowerBuilt.minIx, upperBuilt.minIx);
+      pMaxIx = Math.max(lowerBuilt.maxIx, upperBuilt.maxIx);
+      pGridLower = new Int32Array(N);
+      pGridLower.fill(-1);
+      pGridUpper = new Int32Array(N);
+      pGridUpper.fill(-1);
     }
 
-    const pGrid = new Int32Array(N);
-    pGrid.fill(-1);
+    const pGrid = isDual ? pGridUpper : new Int32Array(N).fill(-1);
     const pGroundY = oy + (pMaxIy + 1) * cs;
 
     sa = {
+      dual: isDual,
       active: 0,
       prev: 0,
-      vis, col, frameTotals, layers,
+      vis: upperSample.vis,
+      col: upperSample.col,
+      frameTotals: upperSample.frameTotals,
+      layers: upperBuilt.layers,
+      visLower: isDual ? lowerSample.vis : null,
+      colLower: isDual ? lowerSample.col : null,
+      frameTotalsLower: isDual ? lowerSample.frameTotals : null,
+      layersLower: isDual ? lowerBuilt.layers : null,
       damaged: false,
-      minIx: pMinIx, maxIx: pMaxIx,
+      damagedUpper: false,
+      damagedLower: false,
+      minIx: isDual ? (() => { let m = C; for (let k = 0; k < N; k++) if (upperSample.vis[0][k]) { const ix = k % C; if (ix < m) m = ix; } return m < C ? m : pMinIx; })() : pMinIx,
+      maxIx: isDual ? (() => { let m = 0; for (let k = 0; k < N; k++) if (upperSample.vis[0][k]) { const ix = k % C; if (ix > m) m = ix; } return m > 0 ? m : pMaxIx; })() : pMaxIx,
       state: 'patrol',
       dir: 1,
       t: 0,
@@ -5164,6 +5261,8 @@
     return {
       bricks: list,
       grid: pGrid,
+      gridLower: pGridLower,
+      gridUpper: pGridUpper,
       cols: C, rows: R,
       cell: Math.max(1, Math.round(vw / C)),
       cellScreen: cs,
@@ -5174,12 +5273,32 @@
       groundY: pGroundY,
       minIy: pMinIy,
       maxIy: pMaxIy,
-      brickLayer: layers[0],
+      brickLayer: upperBuilt.layers[0],
+      brickLayerLower: isDual ? lowerBuilt.layers[0] : null,
+      brickLayerUpper: isDual ? upperBuilt.layers[0] : null,
     };
   }
 
   function saRebuildGrid() {
     if (!sa || !grid) return;
+    if (sa.dual && gridLower && gridUpper) {
+      gridLower.fill(-1);
+      gridUpper.fill(-1);
+      const vmL = sa.visLower[sa.active];
+      const vmU = sa.vis[sa.active];
+      for (let i = 0; i < bricks.length; i++) {
+        const br = bricks[i];
+        if (!br.alive || br.falling || br.settled) continue;
+        if (br.layer === 'lower') {
+          if (!vmL[br.key]) continue;
+          gridLower[br.iy * cols + br.ix] = i;
+        } else {
+          if (!vmU[br.key]) continue;
+          gridUpper[br.iy * cols + br.ix] = i;
+        }
+      }
+      return;
+    }
     grid.fill(-1);
     const vm = sa.vis[sa.active];
     for (let i = 0; i < bricks.length; i++) {
@@ -5191,28 +5310,34 @@
 
   function saSyncBrick(br) {
     if (!sa) return;
+    const layers = saLayersFor(sa, br);
     if (!br.alive || br.falling || br.settled) {
       sa.damaged = true;
+      if (br.layer === 'upper') sa.damagedUpper = true;
+      else if (br.layer === 'lower') sa.damagedLower = true;
       if (br.falling && !br.fallColored) {
         br.fallColored = true;
-        const cArr = sa.col[sa.active];
-        if (cArr && sa.vis[sa.active][br.key]) {
+        const cArr = saColFor(sa, br, sa.active);
+        const vArr = saVisFor(sa, br, sa.active);
+        if (cArr && vArr && vArr[br.key]) {
           const c3 = br.key * 3;
           br.color = `rgb(${cArr[c3]},${cArr[c3 + 1]},${cArr[c3 + 2]})`;
         }
       }
-      for (let f = 0; f < sa.layers.length; f++) {
-        const lc = sa.layers[f].getContext('2d');
+      for (let f = 0; f < layers.length; f++) {
+        const lc = layers[f].getContext('2d');
         lc.clearRect(br.baseX - 0.5, br.baseY - 0.5, br.w + 1.0, br.h + 1.0);
       }
       return;
     }
     const t = br.hp / br.maxHp;
-    for (let f = 0; f < sa.layers.length; f++) {
-      if (!sa.vis[f][br.key]) continue;
-      const lc = sa.layers[f].getContext('2d');
+    for (let f = 0; f < layers.length; f++) {
+      const vArr = saVisFor(sa, br, f);
+      if (!vArr[br.key]) continue;
+      const cArr = saColFor(sa, br, f);
+      const lc = layers[f].getContext('2d');
       const c3 = br.key * 3;
-      const baseCol = `rgb(${sa.col[f][c3]},${sa.col[f][c3 + 1]},${sa.col[f][c3 + 2]})`;
+      const baseCol = `rgb(${cArr[c3]},${cArr[c3 + 1]},${cArr[c3 + 2]})`;
       lc.fillStyle = shade(baseCol, 0.62 + 0.38 * t);
       lc.fillRect(br.baseX - 0.35, br.baseY - 0.35, br.w + 0.7, br.h + 0.7);
       lc.strokeStyle = 'rgba(0,0,0,0.32)';
@@ -5226,7 +5351,13 @@
     if (sa.active === nextF) return;
     sa.prev = sa.active;
     sa.active = nextF;
-    brickLayer = sa.layers[nextF];
+    if (sa.dual) {
+      brickLayerLower = sa.layersLower[nextF];
+      brickLayerUpper = sa.layers[nextF];
+      brickLayer = brickLayerUpper;
+    } else {
+      brickLayer = sa.layers[nextF];
+    }
     saRebuildGrid();
     applyStructureOffset();
     if (sa.damaged) {
@@ -5241,6 +5372,112 @@
   function saRecomputeSupport() {
     if (!sa) return;
     const n = bricks.length;
+    if (sa.dual) {
+      const footCut = minIy + Math.floor((maxIy - minIy) * 0.80);
+      const recomputeLayer = (layerName, vm, activeStart) => {
+        const supported = new Uint8Array(n);
+        const q = [];
+        let footAlive = 0, footTotal = 0;
+        for (let i = 0; i < n; i++) {
+          const br = bricks[i];
+          if (br.layer !== layerName || !vm[br.key]) continue;
+          if (br.iy < footCut) continue;
+          footTotal++;
+          if (br.alive && !br.falling && !br.settled) footAlive++;
+        }
+        const useStrictFloor = footTotal > 0 && footAlive / footTotal < 0.12;
+        for (let i = 0; i < n; i++) {
+          const br = bricks[i];
+          if (br.layer !== layerName || !vm[br.key] || !br.alive || br.falling || br.settled) continue;
+          const onFloor = br.iy >= maxIy - 1 || br.baseY + br.h >= groundY - 2;
+          const inFeet = br.iy >= footCut;
+          if (useStrictFloor ? onFloor : (onFloor || inFeet)) {
+            supported[i] = 1;
+            q.push(i);
+          }
+        }
+        while (q.length) {
+          const cur = q.pop();
+          forEachNeighborBrick(bricks[cur], (id) => {
+            if (supported[id]) return;
+            const nb = bricks[id];
+            if (nb.layer !== layerName || !vm[nb.key] || !nb.alive || nb.falling || nb.settled) return;
+            supported[id] = 1;
+            q.push(id);
+          }, false);
+        }
+        let det = 0;
+        for (let i = 0; i < n; i++) {
+          const br = bricks[i];
+          if (br.layer !== layerName || !vm[br.key] || !br.alive || br.falling || br.settled) continue;
+          if (supported[i]) continue;
+          clearBrickGrid(br, i);
+          br.falling = true;
+          br.vx = (Math.random() - 0.5) * 0.65;
+          br.vy = 0.18 + Math.random() * 0.4;
+          saSyncBrick(br);
+          det++;
+        }
+        let activeLive = 0, canonLive = 0;
+        for (let i = 0; i < n; i++) {
+          const br = bricks[i];
+          if (br.layer !== layerName || !br.alive || br.falling || br.settled) continue;
+          canonLive++;
+          if (vm[br.key]) activeLive++;
+        }
+        const collapseNow =
+          (activeLive > 0 && activeLive <= (activeStart || 1) * 0.50) ||
+          (activeLive === 0 && canonLive > 0);
+        if (collapseNow) {
+          for (let i = 0; i < n; i++) {
+            const br = bricks[i];
+            if (br.layer !== layerName || !br.alive || br.falling || br.settled) continue;
+            clearBrickGrid(br, i);
+            if (vm[br.key]) {
+              br.falling = true;
+              br.vx = (Math.random() - 0.5) * 0.85;
+              br.vy = 0.22 + Math.random() * 0.5;
+            } else {
+              br.alive = false;
+              br.falling = false;
+            }
+            saSyncBrick(br);
+            det++;
+          }
+          activeLive = 0;
+        }
+        return { det, activeLive };
+      };
+
+      const upRes = recomputeLayer('upper', sa.vis[sa.active], sa.frameTotals[sa.active] || 1);
+      let totalDet = upRes.det;
+      let lowerActiveLive = 0;
+
+      // SACRED LEVEL 7 RULE: Lower endoskeleton is 100% LOCKED while ANY upper armor brick stands!
+      if (!dualUpperStillUp()) {
+        maybeDualArmorBrokenHint();
+        const loRes = recomputeLayer('lower', sa.visLower[sa.active], sa.frameTotalsLower[sa.active] || 1);
+        totalDet += loRes.det;
+        lowerActiveLive = loRes.activeLive;
+      } else {
+        const vmL = sa.visLower[sa.active];
+        for (let i = 0; i < n; i++) {
+          const br = bricks[i];
+          if (br.layer === 'lower' && br.alive && !br.falling && !br.settled && vmL[br.key]) lowerActiveLive++;
+        }
+      }
+
+      structureCount = upRes.activeLive + lowerActiveLive;
+      if (totalDet > 80) {
+        bumpCam(Math.min(7, totalDet / 70));
+        try { sfxCollapse(); } catch (_) {}
+      } else if (totalDet > 12) {
+        bumpCam(Math.min(3.5, totalDet / 40));
+      }
+      updateHud();
+      maybeWin();
+      return;
+    }
     const vm = sa.vis[sa.active];
     const supported = new Uint8Array(n);
     const q = [];
@@ -8037,17 +8274,29 @@
     ballDepthScale(y) { return get3DBallDepthScale({ y: y != null ? y : ball.y, r: ball.r }); },
     saState() {
       if (!sa) return null;
-      const vm = sa.vis[sa.active];
       let activeLive = 0, canonicalLive = 0;
+      let upperActiveLive = 0, upperCanonLive = 0;
+      let lowerActiveLive = 0, lowerCanonLive = 0;
       for (const b of bricks) {
         if (!b.alive || b.falling || b.settled) continue;
         canonicalLive++;
-        if (vm[b.key]) activeLive++;
+        const vis = saVisFor(sa, b)[b.key];
+        if (vis) activeLive++;
+        if (sa.dual) {
+          if (b.layer === 'upper') { upperCanonLive++; if (vis) upperActiveLive++; }
+          else if (b.layer === 'lower') { lowerCanonLive++; if (vis) lowerActiveLive++; }
+        }
       }
       return {
+        dual: !!sa.dual,
         active: sa.active, state: sa.state, dir: sa.dir,
         dx: structureDX, dy: structureDY, damaged: sa.damaged,
-        frameTotals: sa.frameTotals.slice(), activeLive, canonicalLive,
+        frameTotals: sa.frameTotals.slice(),
+        frameTotalsLower: sa.dual ? sa.frameTotalsLower.slice() : null,
+        activeLive, canonicalLive,
+        upperActiveLive, upperCanonLive,
+        lowerActiveLive, lowerCanonLive,
+        lowerLocked: sa.dual ? dualUpperStillUp() : false,
         falling: countFalling(), minIy, maxIy,
       };
     },
@@ -8078,11 +8327,11 @@
     },
     saDestroyBand(iyMin, iyMax) {
       if (!sa) return 0;
-      const vm = sa.vis[sa.active];
       let killed = 0;
       for (let i = 0; i < bricks.length; i++) {
         const br = bricks[i];
-        if (!br.alive || br.falling || br.settled || !vm[br.key]) continue;
+        if (!br.alive || br.falling || br.settled || !saVisFor(sa, br)[br.key]) continue;
+        if (isLowerBlocked(br)) continue;
         if (br.iy >= iyMin && br.iy <= iyMax) {
           clearBrickGrid(br, i);
           br.alive = false;
@@ -8096,11 +8345,11 @@
     },
     saDestroyRect(ixMin, ixMax, iyMin, iyMax) {
       if (!sa) return 0;
-      const vm = sa.vis[sa.active];
       let killed = 0;
       for (let i = 0; i < bricks.length; i++) {
         const br = bricks[i];
-        if (!br.alive || br.falling || br.settled || !vm[br.key]) continue;
+        if (!br.alive || br.falling || br.settled || !saVisFor(sa, br)[br.key]) continue;
+        if (isLowerBlocked(br)) continue;
         if (br.ix >= ixMin && br.ix <= ixMax && br.iy >= iyMin && br.iy <= iyMax) {
           clearBrickGrid(br, i);
           br.alive = false;
@@ -8463,6 +8712,12 @@
       const pack = saBuildPack(fit, originX, originY);
       bricks = pack.bricks;
       grid = pack.grid;
+      if (pack.gridLower && pack.gridUpper) {
+        gridLower = pack.gridLower;
+        gridUpper = pack.gridUpper;
+        brickLayerLower = pack.brickLayerLower;
+        brickLayerUpper = pack.brickLayerUpper;
+      }
       cols = pack.cols; rows = pack.rows; cell = pack.cell;
       cellScreen = pack.cellScreen; brickPx = pack.brickPx;
       originX = pack.originX; originY = pack.originY; fitScale = pack.fitScale;
@@ -8480,16 +8735,22 @@
       brickLayer = pack.brickLayer;
     }
 
-    structureCount = (level().spriteAnim && sa) ? sa.frameTotals[sa.active] : bricks.length;
+    structureCount = (level().spriteAnim && sa)
+      ? (sa.dual ? (sa.frameTotals[sa.active] + sa.frameTotalsLower[sa.active]) : sa.frameTotals[sa.active])
+      : bricks.length;
     structureStartCount = structureCount;
     aliveCount = bricks.length;
     if (level().dualLayer) {
-      let lo = 0, up = 0;
-      for (const br of bricks) {
-        if (br.layer === 'lower') lo++;
-        else if (br.layer === 'upper') up++;
+      if (level().spriteAnim && sa && sa.dual) {
+        window.__dualStart = { lower: sa.frameTotalsLower[sa.active], upper: sa.frameTotals[sa.active] };
+      } else {
+        let lo = 0, up = 0;
+        for (const br of bricks) {
+          if (br.layer === 'lower') lo++;
+          else if (br.layer === 'upper') up++;
+        }
+        window.__dualStart = { lower: lo, upper: up };
       }
-      window.__dualStart = { lower: lo, upper: up };
       dualArmorHintShown = false;
     } else {
       window.__dualStart = null;
@@ -9892,7 +10153,7 @@
     const hitList = [];
     for (const br of bricks) {
       if (!br.alive || br.settled) continue;
-      if (level().spriteAnim && sa && !br.falling && !sa.vis[sa.active][br.key]) continue;
+      if (level().spriteAnim && sa && !br.falling && !saVisFor(sa, br)[br.key]) continue;
       if (isLowerBlocked(br)) continue;
       const cx = br.x + br.w / 2;
       const cy = br.y + br.h / 2;
