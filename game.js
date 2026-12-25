@@ -12,7 +12,19 @@
 
   const MIN_BRICKS = 7000;
   const LEVELS = [
-    { id: 1, name: 'Nivel 1', mech: 'mech-level1.png', bg: 'bg.jpg', paddleScale: 1.0, groundFrac: 0.93, dodge: false },
+    {
+      id: 1, name: 'Nivel 1', mech: 'mech-level1.png', bg: 'bg.jpg',
+      spriteAnim: true,
+      animFrames: [
+        { src: 'mech-level1.png?v=108',        offsetX: 71 },
+        { src: 'mech-level1-step-r.png?v=108', offsetX: 0 },
+        { src: 'mech-level1-step-l.png?v=108', offsetX: 0 },
+        { src: 'mech-level1-swing.png?v=108',  offsetX: 0 },
+      ],
+      animVirtW: 980, animVirtH: 1168,
+      mechScale: 0.88,
+      paddleScale: 1.0, groundFrac: 0.93, dodge: false,
+    },
     { id: 2, name: 'Nivel 2', mech: 'mech-level2.png', bg: 'bg-level2.jpg', paddleScale: 0.98, groundFrac: 0.80, dodge: false, irregularBricks: true },
     { id: 3, name: 'Nivel 3', mech: 'mech-level3.png', bg: 'bg-level2.jpg', paddleScale: 0.98, groundFrac: 0.80, dodge: true, mechScale: 0.7, irregularBricks: true },
     { id: 4, name: 'Nivel 4', mech: 'mech-level4.png', bg: 'bg-level4.jpg', paddleScale: 0.96, groundFrac: 0.84, dodge: true, fly: true, mechScale: 0.75, irregularBricks: true },
@@ -983,6 +995,12 @@
       imgW = 1; imgH = 1;
       return loadWardenAssets();
     }
+    if (level().spriteAnim) {
+      imgDataLower = null; imgDataUpper = null;
+      gridLower = null; gridUpper = null;
+      brickLayerLower = null; brickLayerUpper = null;
+      return loadSpriteAnimAssets();
+    }
     if (level().queenBoss) {
       imgDataLower = null;
       imgDataUpper = null;
@@ -1052,6 +1070,7 @@
 
   function drawBrickToLayer(br) {
     if (level().warden) { wardenSyncBrick(br); return; }
+    if (level().spriteAnim && sa) { saSyncBrick(br); return; }
     const layerCanvas = brickLayerCanvasFor(br);
     if (!layerCanvas) return;
     const lctx = layerCanvas.getContext('2d');
@@ -1618,6 +1637,7 @@
    *  Con fly:true, el núcleo flotante = componente conexa más grande (sin exigir piso). */
   function recomputeSupport() {
     if (level().warden) { wardenRecompute(); return; }
+    if (level().spriteAnim && sa) { saRecomputeSupport(); return; }
     if (l8Skel) return;
     const n = bricks.length;
     const supported = new Uint8Array(n);
@@ -4878,6 +4898,384 @@
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // SPRITE-ANIMATED GROUNDED MECH (Nivel 1 — 4 frames, daño persistente +
+  // física estructural de soporte / colapso en torre, bola 2D tradicional)
+  // ═══════════════════════════════════════════════════════════════════════════
+  const SA_C = 76, SA_R = 90;
+  let sa = null;
+  let saFrameData = null;
+  const saFrameCache = {};
+
+  async function loadSpriteAnimAssets() {
+    const lid = level().id;
+    const vw = level().animVirtW || 980;
+    const vh = level().animVirtH || 1168;
+    if (saFrameCache[lid]) {
+      saFrameData = saFrameCache[lid];
+      imgW = vw; imgH = vh; imgData = saFrameData[0].data;
+      return;
+    }
+    const defs = level().animFrames || [];
+    const imgs = await Promise.all(defs.map((d) => loadImg(d.src)));
+    const packed = imgs.map((img, i) => {
+      const off = document.createElement('canvas');
+      off.width = vw; off.height = vh;
+      const c = off.getContext('2d', { willReadFrequently: true });
+      c.clearRect(0, 0, vw, vh);
+      c.drawImage(img, defs[i].offsetX || 0, defs[i].offsetY || 0);
+      return { w: vw, h: vh, data: c.getImageData(0, 0, vw, vh).data };
+    });
+    saFrameCache[lid] = packed;
+    saFrameData = packed;
+    imgW = vw; imgH = vh; imgData = packed[0].data;
+  }
+
+  function saBuildPack(fit, ox, oy) {
+    const C = SA_C, R = SA_R, N = C * R;
+    const F = saFrameData.length;
+    const vw = saFrameData[0].w, vh = saFrameData[0].h;
+    const cs = Math.min((vw * fit) / C, (vh * fit) / R);
+    const actualOx = (W - C * cs) / 2;
+    const vis = [], col = [], frameTotals = [];
+    for (let f = 0; f < F; f++) {
+      const d = saFrameData[f].data;
+      const m = new Uint8Array(N);
+      const rgb = new Uint8Array(N * 3);
+      let fTot = 0;
+      for (let j = 0; j < R; j++) {
+        const y0 = Math.floor((j * vh) / R);
+        const y1 = Math.min(vh, Math.max(y0 + 1, Math.floor(((j + 1) * vh) / R)));
+        for (let i = 0; i < C; i++) {
+          const x0 = Math.floor((i * vw) / C);
+          const x1 = Math.min(vw, Math.max(x0 + 1, Math.floor(((i + 1) * vw) / C)));
+          let n = 0, tot = 0, r = 0, g = 0, b = 0;
+          for (let y = y0; y < y1; y++) {
+            let p = (y * vw + x0) * 4;
+            for (let x = x0; x < x1; x++, p += 4) {
+              tot++;
+              if (d[p + 3] < 40) continue;
+              n++; r += d[p]; g += d[p + 1]; b += d[p + 2];
+            }
+          }
+          if (tot > 0 && n / tot >= 0.32) {
+            const k = j * C + i;
+            m[k] = 1;
+            rgb[k * 3] = (r / n) | 0;
+            rgb[k * 3 + 1] = (g / n) | 0;
+            rgb[k * 3 + 2] = (b / n) | 0;
+            fTot++;
+          }
+        }
+      }
+      vis.push(m);
+      col.push(rgb);
+      frameTotals.push(fTot);
+    }
+
+    const list = [];
+    let pMinIy = R, pMaxIy = 0;
+    let pMinIx = C, pMaxIx = 0;
+    for (let k = 0; k < N; k++) {
+      let f0 = -1;
+      for (let f = 0; f < F; f++) if (vis[f][k]) { f0 = f; break; }
+      if (f0 < 0) continue;
+      const ix = k % C, iy = (k / C) | 0;
+      if (iy < pMinIy) pMinIy = iy;
+      if (iy > pMaxIy) pMaxIy = iy;
+      if (ix < pMinIx) pMinIx = ix;
+      if (ix > pMaxIx) pMaxIx = ix;
+      const bx = actualOx + ix * cs;
+      const by = oy + iy * cs;
+      list.push({
+        ix, iy, key: k,
+        baseX: bx, baseY: by,
+        x: bx, y: by, w: cs, h: cs,
+        color: `rgb(${col[f0][k * 3]},${col[f0][k * 3 + 1]},${col[f0][k * 3 + 2]})`,
+        hp: 1, maxHp: 1,
+        alive: true, falling: false, settled: false, vx: 0, vy: 0,
+        layer: null,
+      });
+    }
+
+    // Pre-render one crisp brick layer canvas per animation frame (all share damage state)
+    const layers = [];
+    for (let f = 0; f < F; f++) {
+      const cv = makeBrickLayerCanvas();
+      const lc = cv.getContext('2d');
+      for (let i = 0; i < list.length; i++) {
+        const br = list[i];
+        if (!vis[f][br.key]) continue;
+        const c3 = br.key * 3;
+        const fillCol = `rgb(${col[f][c3]},${col[f][c3 + 1]},${col[f][c3 + 2]})`;
+        lc.fillStyle = fillCol;
+        lc.fillRect(br.baseX - 0.35, br.baseY - 0.35, br.w + 0.7, br.h + 0.7);
+        lc.strokeStyle = 'rgba(0,0,0,0.32)';
+        lc.lineWidth = 0.75;
+        lc.strokeRect(br.baseX + 0.25, br.baseY + 0.25, Math.max(1, br.w - 0.5), Math.max(1, br.h - 0.5));
+      }
+      layers.push(cv);
+    }
+
+    const pGrid = new Int32Array(N);
+    pGrid.fill(-1);
+    const pGroundY = oy + (pMaxIy + 1) * cs;
+
+    sa = {
+      active: 0,
+      prev: 0,
+      vis, col, frameTotals, layers,
+      damaged: false,
+      minIx: pMinIx, maxIx: pMaxIx,
+      state: 'patrol',
+      dir: 1,
+      t: 0,
+      stepT: 0,
+      stepIdx: 0,
+      nextSwingIn: 3.6 + Math.random() * 1.4,
+      swingDur: 1.05,
+      velX: 0,
+    };
+
+    return {
+      bricks: list,
+      grid: pGrid,
+      cols: C, rows: R,
+      cell: Math.max(1, Math.round(vw / C)),
+      cellScreen: cs,
+      brickPx: cs,
+      originX: actualOx,
+      originY: oy,
+      fitScale: fit,
+      groundY: pGroundY,
+      minIy: pMinIy,
+      maxIy: pMaxIy,
+      brickLayer: layers[0],
+    };
+  }
+
+  function saRebuildGrid() {
+    if (!sa || !grid) return;
+    grid.fill(-1);
+    const vm = sa.vis[sa.active];
+    for (let i = 0; i < bricks.length; i++) {
+      const br = bricks[i];
+      if (!br.alive || br.falling || br.settled || !vm[br.key]) continue;
+      grid[br.iy * cols + br.ix] = i;
+    }
+  }
+
+  function saSyncBrick(br) {
+    if (!sa) return;
+    if (!br.alive || br.falling || br.settled) {
+      sa.damaged = true;
+      if (br.falling && !br.fallColored) {
+        br.fallColored = true;
+        const cArr = sa.col[sa.active];
+        if (cArr && sa.vis[sa.active][br.key]) {
+          const c3 = br.key * 3;
+          br.color = `rgb(${cArr[c3]},${cArr[c3 + 1]},${cArr[c3 + 2]})`;
+        }
+      }
+      for (let f = 0; f < sa.layers.length; f++) {
+        const lc = sa.layers[f].getContext('2d');
+        lc.clearRect(br.baseX - 0.5, br.baseY - 0.5, br.w + 1.0, br.h + 1.0);
+      }
+      return;
+    }
+    const t = br.hp / br.maxHp;
+    for (let f = 0; f < sa.layers.length; f++) {
+      if (!sa.vis[f][br.key]) continue;
+      const lc = sa.layers[f].getContext('2d');
+      const c3 = br.key * 3;
+      const baseCol = `rgb(${sa.col[f][c3]},${sa.col[f][c3 + 1]},${sa.col[f][c3 + 2]})`;
+      lc.fillStyle = shade(baseCol, 0.62 + 0.38 * t);
+      lc.fillRect(br.baseX - 0.35, br.baseY - 0.35, br.w + 0.7, br.h + 0.7);
+      lc.strokeStyle = 'rgba(0,0,0,0.32)';
+      lc.lineWidth = 0.75;
+      lc.strokeRect(br.baseX + 0.25, br.baseY + 0.25, Math.max(1, br.w - 0.5), Math.max(1, br.h - 0.5));
+    }
+  }
+
+  function saSetFrame(nextF) {
+    if (!sa || nextF < 0 || nextF >= sa.layers.length) return;
+    if (sa.active === nextF) return;
+    sa.prev = sa.active;
+    sa.active = nextF;
+    brickLayer = sa.layers[nextF];
+    saRebuildGrid();
+    applyStructureOffset();
+    if (sa.damaged) {
+      saRecomputeSupport();
+    }
+  }
+
+  /** Soporte estructural / colapso en torre para mech animado por spritesheet:
+   *  BFS 8-vecinos desde los pies apoyados en el suelo en el frame activo.
+   *  Cualquier bloque superior desconectado se desprende, cae con gravedad
+   *  y queda destruido permanentemente en los 4 frames. */
+  function saRecomputeSupport() {
+    if (!sa) return;
+    const n = bricks.length;
+    const vm = sa.vis[sa.active];
+    const supported = new Uint8Array(n);
+    const q = [];
+    const footCut = minIy + Math.floor((maxIy - minIy) * 0.80);
+
+    let footAlive = 0;
+    let footTotal = 0;
+    for (let i = 0; i < n; i++) {
+      const br = bricks[i];
+      if (!vm[br.key]) continue;
+      if (br.iy < footCut) continue;
+      footTotal++;
+      if (br.alive && !br.falling && !br.settled) footAlive++;
+    }
+
+    const useStrictFloor = footTotal > 0 && footAlive / footTotal < 0.12;
+    for (let i = 0; i < n; i++) {
+      const br = bricks[i];
+      if (!vm[br.key] || !br.alive || br.falling || br.settled) continue;
+      const onFloor = br.iy >= maxIy - 1 || br.baseY + br.h >= groundY - 2;
+      const inFeet = br.iy >= footCut;
+      if (useStrictFloor ? onFloor : (onFloor || inFeet)) {
+        supported[i] = 1;
+        q.push(i);
+      }
+    }
+
+    while (q.length) {
+      const cur = q.pop();
+      forEachNeighborBrick(bricks[cur], (id) => {
+        if (supported[id]) return;
+        const nb = bricks[id];
+        if (!vm[nb.key] || !nb.alive || nb.falling || nb.settled) return;
+        supported[id] = 1;
+        q.push(id);
+      }, false);
+    }
+
+    let detached = 0;
+    for (let i = 0; i < n; i++) {
+      const br = bricks[i];
+      if (!vm[br.key] || !br.alive || br.falling || br.settled) continue;
+      if (supported[i]) continue;
+      clearBrickGrid(br, i);
+      br.falling = true;
+      br.vx = (Math.random() - 0.5) * 0.65;
+      br.vy = 0.18 + Math.random() * 0.4;
+      saSyncBrick(br);
+      detached++;
+    }
+
+    let activeLive = 0;
+    let canonicalLive = 0;
+    for (let i = 0; i < n; i++) {
+      const br = bricks[i];
+      if (!br.alive || br.falling || br.settled) continue;
+      canonicalLive++;
+      if (vm[br.key]) activeLive++;
+    }
+
+    const activeStart = sa.frameTotals[sa.active] || 1;
+    const collapseNow =
+      (activeLive > 0 && activeLive <= activeStart * 0.50) ||
+      (canonicalLive > 0 && structureStartCount > 0 && canonicalLive <= structureStartCount * 0.50);
+
+    if (collapseNow) {
+      for (let i = 0; i < n; i++) {
+        const br = bricks[i];
+        if (!br.alive || br.falling || br.settled) continue;
+        clearBrickGrid(br, i);
+        if (vm[br.key]) {
+          br.falling = true;
+          br.vx = (Math.random() - 0.5) * 0.85;
+          br.vy = 0.22 + Math.random() * 0.5;
+        } else {
+          br.alive = false;
+          br.falling = false;
+        }
+        saSyncBrick(br);
+        detached++;
+      }
+      activeLive = 0;
+      canonicalLive = 0;
+    }
+
+    structureCount = activeLive;
+    if (detached > 80) {
+      bumpCam(Math.min(7, detached / 70));
+      try { sfxCollapse(); } catch (_) {}
+    } else if (detached > 12) {
+      bumpCam(Math.min(3.5, detached / 40));
+    }
+    updateHud();
+    maybeWin();
+  }
+
+  function updateSpriteAnim(dt) {
+    if (!level().spriteAnim || !sa || paused || won || gameOver || outro || structureCount <= 0) return;
+    const pad = 10;
+    const leftEdge0 = originX + sa.minIx * cellScreen;
+    const rightEdge0 = originX + (sa.maxIx + 1) * cellScreen;
+    const minDX = Math.min(0, pad - leftEdge0);
+    const maxDX = Math.max(0, (W - pad) - rightEdge0);
+
+    sa.t += dt;
+    if (sa.state === 'patrol') {
+      const targetSpeed = Math.max(36, Math.min(68, W * 0.11));
+      const desiredV = sa.dir * targetSpeed;
+      sa.velX += (desiredV - sa.velX) * Math.min(1, dt * 6.5);
+      structureDX += sa.velX * dt;
+
+      if (structureDX <= minDX) {
+        structureDX = minDX;
+        sa.dir = 1;
+        sa.velX = Math.abs(sa.velX) * 0.35;
+      } else if (structureDX >= maxDX) {
+        structureDX = maxDX;
+        sa.dir = -1;
+        sa.velX = -Math.abs(sa.velX) * 0.35;
+      }
+
+      // Heavy-mech 4-beat stride cycle: neutral -> step-r -> neutral -> step-l
+      const stepPeriod = 0.27;
+      sa.stepT += dt;
+      if (sa.stepT >= stepPeriod) {
+        sa.stepT -= stepPeriod;
+        sa.stepIdx = (sa.stepIdx + 1) % 4;
+        const walkSeq = [0, 1, 0, 2];
+        saSetFrame(walkSeq[sa.stepIdx]);
+      }
+      // Subtle weighty step bob (lift mid-stride, plant on footfall)
+      const stridePhase = (sa.stepT / stepPeriod) * Math.PI;
+      structureDY = (sa.stepIdx === 1 || sa.stepIdx === 3) ? -Math.sin(stridePhase) * 2.6 : Math.sin(stridePhase) * 0.6;
+
+      sa.nextSwingIn -= dt;
+      if (sa.nextSwingIn <= 0) {
+        sa.state = 'swing_hold';
+        sa.t = 0;
+        saSetFrame(3);
+      }
+    } else if (sa.state === 'swing_hold') {
+      // Planted wide stance for wrecking-ball overhead wind-up
+      sa.velX *= Math.max(0, 1 - dt * 10);
+      structureDX = Math.max(minDX, Math.min(maxDX, structureDX + sa.velX * dt));
+      structureDY = 1.4 + Math.sin(sa.t * 26) * 0.55;
+      if (sa.t >= sa.swingDur) {
+        sa.state = 'patrol';
+        sa.t = 0;
+        sa.stepT = 0;
+        sa.stepIdx = 0;
+        sa.nextSwingIn = 4.2 + Math.random() * 1.8;
+        saSetFrame(0);
+      }
+    }
+
+    applyStructureOffset();
+  }
+
   // NIVEL 9 — Mactronic Warden (mech de SPRITESHEET, daño persistente entre frames)
   //
   // Un único conjunto canónico de ladrillos (rejilla WD_C×WD_R en coordenadas
@@ -7198,6 +7596,41 @@
     placeBall(x, y, vx, vy) { launched = true; ball.x = x; ball.y = y; ball.vx = vx; ball.vy = vy; hint.classList.remove('show'); },
     ball() { return ball ? { x: ball.x, y: ball.y, vx: ball.vx, vy: ball.vy, r: ball.r } : null; },
     ballDepthScale(y) { return get3DBallDepthScale({ y: y != null ? y : ball.y, r: ball.r }); },
+    saState() {
+      if (!sa) return null;
+      const vm = sa.vis[sa.active];
+      let activeLive = 0, canonicalLive = 0;
+      for (const b of bricks) {
+        if (!b.alive || b.falling || b.settled) continue;
+        canonicalLive++;
+        if (vm[b.key]) activeLive++;
+      }
+      return {
+        active: sa.active, state: sa.state, dir: sa.dir,
+        dx: structureDX, dy: structureDY, damaged: sa.damaged,
+        frameTotals: sa.frameTotals.slice(), activeLive, canonicalLive,
+        falling: countFalling(), minIy, maxIy,
+      };
+    },
+    saSetFrame(f) { if (!sa) return false; saSetFrame(f); return sa.active; },
+    saDestroyBand(iyMin, iyMax) {
+      if (!sa) return 0;
+      const vm = sa.vis[sa.active];
+      let killed = 0;
+      for (let i = 0; i < bricks.length; i++) {
+        const br = bricks[i];
+        if (!br.alive || br.falling || br.settled || !vm[br.key]) continue;
+        if (br.iy >= iyMin && br.iy <= iyMax) {
+          clearBrickGrid(br, i);
+          br.alive = false;
+          br.falling = false;
+          saSyncBrick(br);
+          killed++;
+        }
+      }
+      if (killed > 0) saRecomputeSupport();
+      return killed;
+    },
     paddle() { return paddle ? { x: paddle.x, y: paddle.y, w: paddle.w, h: paddle.h } : null; },
     info() { return { launched, won, gameOver, outro, score, lives, structureCount, particles: particles.length, falling: countFalling(), pitch: cellScreen, originX, originY }; },
     W() { return W; }, H() { return H; },
@@ -7329,8 +7762,9 @@
     brickLayerLower = null;
     brickLayerUpper = null;
 
-    if (level().warden) { buildWardenLevel(); return; }
+    if (level().warden) { sa = null; buildWardenLevel(); return; }
     wd = null;
+    if (!level().spriteAnim) sa = null;
 
     if (level().queenBoss) {
       // Queen is backdrop only — no bricks yet; hands spawn after intro
@@ -7541,6 +7975,16 @@
       buildPanels(fit);
       brickLayer = makeBrickLayerCanvas();
       for (const br of bricks) drawBrickToLayer(br);
+    } else if (level().spriteAnim && saFrameData) {
+      const pack = saBuildPack(fit, originX, originY);
+      bricks = pack.bricks;
+      grid = pack.grid;
+      cols = pack.cols; rows = pack.rows; cell = pack.cell;
+      cellScreen = pack.cellScreen; brickPx = pack.brickPx;
+      originX = pack.originX; originY = pack.originY; fitScale = pack.fitScale;
+      groundY = pack.groundY; minIy = pack.minIy; maxIy = pack.maxIy;
+      brickLayer = pack.brickLayer;
+      saRebuildGrid();
     } else {
       const pack = materializeBricksFromImgData(fit, originX, originY, null);
       bricks = pack.bricks;
@@ -7552,7 +7996,7 @@
       brickLayer = pack.brickLayer;
     }
 
-    structureCount = bricks.length;
+    structureCount = (level().spriteAnim && sa) ? sa.frameTotals[sa.active] : bricks.length;
     structureStartCount = structureCount;
     aliveCount = bricks.length;
     if (level().dualLayer) {
@@ -8817,6 +9261,7 @@
     const hitList = [];
     for (const br of bricks) {
       if (!br.alive || br.settled) continue;
+      if (level().spriteAnim && sa && !br.falling && !sa.vis[sa.active][br.key]) continue;
       if (isLowerBlocked(br)) continue;
       const cx = br.x + br.w / 2;
       const cy = br.y + br.h / 2;
@@ -9932,8 +10377,9 @@
     }
     updateL6RookFormation(dt);
     updateDodgeAI(dt);
-    // Structure may have slid under the paddle (dodge/fly/jump) — re-resolve once
-    if (paddle && (level().dodge || level().fly || level().jump || level().dualLayer)) {
+    updateSpriteAnim(dt);
+    // Structure may have slid under the paddle (dodge/fly/jump/spriteAnim) — re-resolve once
+    if (paddle && (level().dodge || level().fly || level().jump || level().dualLayer || level().spriteAnim)) {
       resolvePaddleVsBricks();
     }
 
