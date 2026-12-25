@@ -44,7 +44,24 @@
       mechScale: 0.88,
       paddleScale: 0.98, groundFrac: 0.80, dodge: false, irregularBricks: true,
     },
-    { id: 3, name: 'Nivel 3', mech: 'mech-level3.png', bg: 'bg-level2.jpg', paddleScale: 0.98, groundFrac: 0.80, dodge: true, mechScale: 0.7, irregularBricks: true },
+    {
+      id: 3, name: 'Nivel 3', mech: 'mech-level3.png', bg: 'bg-level2.jpg',
+      spriteAnim: true,
+      animMode: 'crawler',
+      animFrames: [
+        { src: 'mech-level3.png?v=110',            offsetX: 0 },
+        { src: 'mech-level3-roll.png?v=110',       offsetX: 0 },
+        { src: 'mech-level3-hatch-open.png?v=110', offsetX: 0 },
+        { src: 'mech-level3-hatch-drop.png?v=110', offsetX: 0 },
+      ],
+      animVirtW: 784, animVirtH: 927,
+      animCols: 70, animRows: 82,
+      animSpeedFrac: 0.105, animSpeedMin: 34, animSpeedMax: 66,
+      animRollPxPerFrame: 12,
+      animBobAmp: 1.2,
+      animHatchU: 0.355, animHatchV: 0.312,
+      paddleScale: 0.98, groundFrac: 0.80, dodge: false, mechScale: 0.7, irregularBricks: true,
+    },
     { id: 4, name: 'Nivel 4', mech: 'mech-level4.png', bg: 'bg-level4.jpg', paddleScale: 0.96, groundFrac: 0.84, dodge: true, fly: true, mechScale: 0.75, irregularBricks: true },
     { id: 5, name: 'Nivel 5', mech: 'mech-level5.png', bg: 'bg-level5.jpg', paddleScale: 0.921, groundFrac: 0.90, dodge: true, fly: true, mechScale: 0.92, irregularBricks: true, ballSpeed: 1.02 },
     { id: 6, name: 'Nivel 6', mech: 'mech-level6.png', bg: 'bg-level6.jpg', bgB: 'bg-level6b.jpg', bgC: 'bg-level6c.jpg', waves: 3, paddleScale: 0.8846, groundFrac: 0.88, dodge: true, jump: true, mechScale: 0.45, irregularBricks: true, ballSpeed: 1.0404, brickDamageMult: 1.2 },
@@ -5054,6 +5071,9 @@
       nextSwingIn: (level().animHoldMin || 3.6) + Math.random() * Math.max(0.4, (level().animHoldMax || 5.0) - (level().animHoldMin || 3.6)),
       swingDur: level().animHoldDur || 1.05,
       velX: 0,
+      rollDist: 0,
+      rollPhase: 0,
+      bombDropped: false,
     };
 
     return {
@@ -5232,6 +5252,34 @@
     maybeWin();
   }
 
+  function saCrawlerHatchPos() {
+    const u = level().animHatchU != null ? level().animHatchU : 0.355;
+    const v = level().animHatchV != null ? level().animHatchV : 0.312;
+    return {
+      x: originX + structureDX + cols * cellScreen * u,
+      y: originY + structureDY + rows * cellScreen * v,
+    };
+  }
+
+  function spawnCrawlerHatchBomb() {
+    if (gameOver || won || !launched || l6Transit || l8Intro) return;
+    const pos = saCrawlerHatchPos();
+    bombs.push({
+      x: pos.x,
+      y: pos.y,
+      vx: (Math.random() - 0.5) * 0.55,
+      vy: 1.35,
+      r: ball ? ball.r : 8,
+      reflected: false,
+      alive: true,
+      fromHatch: true,
+    });
+    try {
+      spawnDust(pos.x, pos.y, 'rgb(255,165,45)', 14, { spread: 1.5, up: 0.35, big: true, jitter: 7 });
+      spawnDust(pos.x, pos.y, 'rgb(255,220,120)', 6, { spread: 0.9, up: 0.2, jitter: 4 });
+    } catch (_) {}
+  }
+
   function updateSpriteAnim(dt) {
     if (!level().spriteAnim || !sa || paused || won || gameOver || outro || structureCount <= 0) return;
     const pad = 10;
@@ -5241,6 +5289,81 @@
     const maxDX = Math.max(0, (W - pad) - rightEdge0);
 
     sa.t += dt;
+    if (level().animMode === 'crawler') {
+      const sMin = level().animSpeedMin || 34;
+      const sMax = level().animSpeedMax || 66;
+      const sFrac = level().animSpeedFrac || 0.105;
+      const targetSpeed = Math.max(sMin, Math.min(sMax, W * sFrac));
+      const rollStep = level().animRollPxPerFrame || 12;
+      const bobAmp = level().animBobAmp || 1.2;
+
+      if (sa.state === 'patrol') {
+        const desiredV = sa.dir * targetSpeed;
+        sa.velX += (desiredV - sa.velX) * Math.min(1, dt * 4.5);
+        const stepDx = sa.velX * dt;
+        structureDX += stepDx;
+
+        if (structureDX <= minDX) {
+          structureDX = minDX;
+          sa.dir = 1;
+          sa.velX = Math.abs(sa.velX) * 0.25;
+        } else if (structureDX >= maxDX) {
+          structureDX = maxDX;
+          sa.dir = -1;
+          sa.velX = -Math.abs(sa.velX) * 0.25;
+        }
+
+        // Distance-synced tire rotation between Frame 0 & Frame 1 (forward & backward)
+        sa.rollDist += Math.abs(stepDx);
+        if (sa.rollDist >= rollStep) {
+          sa.rollDist -= rollStep;
+          sa.rollPhase = 1 - sa.rollPhase;
+          saSetFrame(sa.rollPhase);
+        }
+        // Subtle heavy crawler suspension rumble
+        structureDY = Math.sin(sa.t * 14) * bobAmp * 0.7 + Math.sin(sa.t * 31) * bobAmp * 0.3;
+      } else if (sa.state === 'hatch_open') {
+        // Slow crawler while armored front blast doors open (Frame 2)
+        sa.velX *= Math.max(0, 1 - dt * 6.5);
+        structureDX = Math.max(minDX, Math.min(maxDX, structureDX + sa.velX * dt));
+        structureDY = Math.sin(sa.t * 28) * 0.55;
+        if (sa.t >= 0.22) {
+          sa.state = 'hatch_drop';
+          sa.t = 0;
+          sa.bombDropped = false;
+          saSetFrame(3);
+        }
+      } else if (sa.state === 'hatch_drop') {
+        // Wide-open glowing orange ordnance bay (Frame 3) -> release bomb at peak
+        sa.velX *= Math.max(0, 1 - dt * 10);
+        structureDX = Math.max(minDX, Math.min(maxDX, structureDX + sa.velX * dt));
+        structureDY = sa.bombDropped ? 1.3 * Math.max(0, 1 - (sa.t - 0.14) * 4.5) : 0.4;
+        if (!sa.bombDropped && sa.t >= 0.14) {
+          sa.bombDropped = true;
+          spawnCrawlerHatchBomb();
+          bombTimer = BOMB_EVERY + Math.random() * 1.8;
+        }
+        if (sa.t >= 0.36) {
+          sa.state = 'hatch_close';
+          sa.t = 0;
+          saSetFrame(2);
+        }
+      } else if (sa.state === 'hatch_close') {
+        // Close blast doors (Frame 2) and ease back into rolling patrol
+        const desiredV = sa.dir * targetSpeed * 0.35;
+        sa.velX += (desiredV - sa.velX) * Math.min(1, dt * 4);
+        structureDX = Math.max(minDX, Math.min(maxDX, structureDX + sa.velX * dt));
+        structureDY = Math.sin(sa.t * 20) * 0.4;
+        if (sa.t >= 0.18) {
+          sa.state = 'patrol';
+          sa.t = 0;
+          saSetFrame(sa.rollPhase);
+        }
+      }
+      applyStructureOffset();
+      return;
+    }
+
     if (sa.state === 'patrol') {
       const sMin = level().animSpeedMin || 36;
       const sMax = level().animSpeedMax || 68;
@@ -7655,6 +7778,9 @@
       if (killed > 0) saRecomputeSupport();
       return killed;
     },
+    bombs() { return bombs.map((b) => ({ x: b.x, y: b.y, vx: b.vx, vy: b.vy, r: b.r, fromHatch: !!b.fromHatch, alive: b.alive })); },
+    hatchCoords() { return (level().animMode === 'crawler' && sa) ? saCrawlerHatchPos() : null; },
+    setBombTimer(t) { bombTimer = t; return bombTimer; },
     paddle() { return paddle ? { x: paddle.x, y: paddle.y, w: paddle.w, h: paddle.h } : null; },
     info() { return { launched, won, gameOver, outro, score, lives, structureCount, particles: particles.length, falling: countFalling(), pitch: cellScreen, originX, originY }; },
     W() { return W; }, H() { return H; },
@@ -10513,12 +10639,24 @@
     }
 
     if (!level().queenBoss) {
-      bombTimer -= dt;
-      if (bombTimer <= 0) {
-        spawnBomb();
-        const every = ((l6Phase === 'chess') ? BOMB_EVERY * 0.5 : BOMB_EVERY) * (level().warden ? 1.6 : 1);
-        const jitter = (l6Phase === 'chess') ? 0.9 : 1.8;
-        bombTimer = every + Math.random() * jitter;
+      if (level().animMode === 'crawler' && sa) {
+        if (sa.state === 'patrol') {
+          bombTimer -= dt;
+          if (bombTimer <= 0.55) {
+            sa.state = 'hatch_open';
+            sa.t = 0;
+            sa.bombDropped = false;
+            saSetFrame(2);
+          }
+        }
+      } else {
+        bombTimer -= dt;
+        if (bombTimer <= 0) {
+          spawnBomb();
+          const every = ((l6Phase === 'chess') ? BOMB_EVERY * 0.5 : BOMB_EVERY) * (level().warden ? 1.6 : 1);
+          const jitter = (l6Phase === 'chess') ? 0.9 : 1.8;
+          bombTimer = every + Math.random() * jitter;
+        }
       }
       updateBombs(dt);
       updatePlayerBomb(dt);
