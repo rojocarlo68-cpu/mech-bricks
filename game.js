@@ -31,6 +31,17 @@
         { src: 'mech-level9-warden-4-attack.webp?v=1', ex: 0.6034, ey: 0.1105 },
       ],
       paddleScale: 0.81, groundFrac: 0.8, ballSpeed: 1.1, brickDamageMult: 1.3 },
+    // Nivel 10 — Boiler Unit B-07: giro 360° con bola gigante de arena + embestida con zarpazo a la cámara.
+    { id: 10, name: 'Nivel 10', mech: 'boiler-b07-front.png?v=1', warden: true, boiler: true, bg: 'bg-level9.jpg?v=1',
+      wardenFrames: [
+        { src: 'boiler-b07-front.png?v=1',   ex: 0.5844, ey: 0.1757 },
+        { src: 'boiler-b07-side-l.png?v=1',  ex: 0.4800, ey: 0.1750 },
+        { src: 'boiler-b07-back.png?v=1',    ex: 0.5089, ey: 0.1750 },
+        { src: 'boiler-b07-side-r.png?v=1',  ex: 0.5200, ey: 0.1750 },
+        { src: 'boiler-b07-closeup.png?v=1', ex: 0.5597, ey: 0.2020 },
+      ],
+      wardenAnchor: { ex: 0.54, ey: 0.18 },
+      paddleScale: 0.80, groundFrac: 0.8, ballSpeed: 1.12, brickDamageMult: 1.3 },
   ];
   let levelIndex = 0;
   function level() { return LEVELS[levelIndex]; }
@@ -2068,9 +2079,11 @@
       won = true;
       window.__gotoNext = false;
       hint.classList.add('show');
-      hint.innerHTML = level().warden
-        ? '<strong>¡Warden destruido!</strong><span>¡Zona despejada! Completaste los 9 niveles · Reinicia</span>'
-        : '<strong>¡Zona despejada!</strong><span>Completaste los niveles · Reinicia</span>';
+      hint.innerHTML = level().boiler
+        ? '<strong>¡Boiler B-07 destruido!</strong><span>¡Zona despejada! Completaste los 10 niveles · Reinicia</span>'
+        : level().warden
+          ? '<strong>¡Warden destruido!</strong><span>¡Zona despejada! Completaste los niveles · Reinicia</span>'
+          : '<strong>¡Zona despejada!</strong><span>Completaste los niveles · Reinicia</span>';
       updateHud();
     }
   }
@@ -4878,8 +4891,22 @@
     blend: 0.30,          // fundido entre frames
   };
   let wd = null;
-  let wdFrameData = null; // [{w,h,data,ex,ey}] caché entre builds
+  let wdFrameData = null; // [{w,h,data,ex,ey}] frames del nivel actual
+  const wdFrameCache = {}; // caché por level().id (L9 Warden y L10 Boiler)
   let wdWarned = false;
+  const BOILER_T = {
+    firstFar: 2.0,
+    farMin: 1.4, farMax: 2.4,
+    chargeSpin: 1.95,
+    spin360: 1.55,
+    chargeClose: 2.0,
+    closeupHold: 3.0,
+    retreat: 1.85,
+    blend: 0.14,
+  };
+  const BOILER_S_FAR = 0.14;
+  const BOILER_S_SPIN = 0.86;
+  const BOILER_S_CLOSE = 1.24;
 
   function wdRegionIndex(u, v) {
     if (v < 0.17) {
@@ -4896,10 +4923,11 @@
   function wdSmooth(u) { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); }
 
   async function loadWardenAssets() {
-    if (wdFrameData) return;
+    const lid = level().id;
+    if (wdFrameCache[lid]) { wdFrameData = wdFrameCache[lid]; return; }
     const defs = level().wardenFrames || [];
     const imgs = await Promise.all(defs.map((d) => loadImg(d.src)));
-    wdFrameData = imgs.map((img, i) => {
+    const packed = imgs.map((img, i) => {
       const w = img.naturalWidth, h = img.naturalHeight;
       const off = document.createElement('canvas');
       off.width = w; off.height = h;
@@ -4907,6 +4935,8 @@
       c.drawImage(img, 0, 0);
       return { w, h, data: c.getImageData(0, 0, w, h).data, ex: defs[i].ex, ey: defs[i].ey };
     });
+    wdFrameCache[lid] = packed;
+    wdFrameData = packed;
   }
 
   /** Construye bricks[] canónicos + máscaras/colores por frame + capas pre-renderizadas. */
@@ -4919,14 +4949,16 @@
       const m = new Uint8Array(N);
       const rgb = new Uint8Array(N * 3);
       const exp = fd.ex * fd.w, eyp = fd.ey * fd.h;
+      const cex = (level().wardenAnchor && level().wardenAnchor.ex) || WD_CEX;
+      const cey = (level().wardenAnchor && level().wardenAnchor.ey) || WD_CEY;
       const xs = new Float32Array(C + 1), ys = new Float32Array(R + 1);
       for (let i = 0; i <= C; i++) {
         const u = i / C;
-        xs[i] = u <= WD_CEX ? (u / WD_CEX) * exp : exp + ((u - WD_CEX) / (1 - WD_CEX)) * (fd.w - exp);
+        xs[i] = u <= cex ? (u / cex) * exp : exp + ((u - cex) / (1 - cex)) * (fd.w - exp);
       }
       for (let j = 0; j <= R; j++) {
         const v = j / R;
-        ys[j] = v <= WD_CEY ? (v / WD_CEY) * eyp : eyp + ((v - WD_CEY) / (1 - WD_CEY)) * (fd.h - eyp);
+        ys[j] = v <= cey ? (v / cey) * eyp : eyp + ((v - cey) / (1 - cey)) * (fd.h - eyp);
       }
       const d = fd.data;
       for (let j = 0; j < R; j++) {
@@ -5311,8 +5343,274 @@
     }
   }
 
+  function boilerSetFrame(want, blendDur) {
+    if (!wd) return;
+    if (want !== wd.cur) {
+      if (blendDur > 0) wd.blend = { from: wd.cur, to: want, t: 0, dur: blendDur };
+      else wd.blend = null;
+      wd.cur = want;
+      wd.active = want;
+      wd.gridDirty = true;
+    }
+  }
+
+  function boilerSpawnSandBall() {
+    if (!wd) return;
+    const padW = paddle ? paddle.w : Math.max(60, W * 0.18);
+    // Margen seguro exacto en extremo izq y der: solo se esquiva pegándose por completo a la pared
+    const safeMargin = Math.min(W * 0.34, Math.max(padW + 14, 72));
+    const leftEdge = safeMargin;
+    const rightEdge = W - safeMargin;
+    const rx = Math.max(24, (rightEdge - leftEdge) * 0.5);
+    const ry = Math.min(H * 0.16, rx * 0.82);
+    wd.sandBall = {
+      x: W * 0.5,
+      y: Math.max(H * 0.24, wd.baseY - wd.mechH * 0.42),
+      rx, ry,
+      leftEdge, rightEdge, safeMargin,
+      vy: Math.max(300, H * 0.58),
+      ay: H * 0.32,
+      rot: 0,
+      hit: false,
+      dodged: false,
+      age: 0,
+    };
+    bumpCam(6);
+    wd.cam.v += -2.8 * 60;
+    spawnDust(W * 0.5, wd.sandBall.y, 'rgb(225,180,110)', 28, { spread: 3.2, up: 1.5, big: true, long: true, jitter: 55 });
+  }
+
+  function boilerChooseNextAttack() {
+    if (!wd) return 'sandball';
+    if (!wd.lastAttack) {
+      wd.lastAttack = 'sandball';
+    } else if (Math.random() < 0.78) {
+      wd.lastAttack = wd.lastAttack === 'sandball' ? 'swipe' : 'sandball';
+    }
+    return wd.lastAttack;
+  }
+
+  function boilerSetState(st) {
+    wd.state = st;
+    wd.stT = 0;
+    wd.swiped = false;
+    if (st === 'far') {
+      wd.idle = wd.firstIdle
+        ? BOILER_T.farMin + Math.random() * (BOILER_T.farMax - BOILER_T.farMin)
+        : BOILER_T.firstFar;
+      wd.firstIdle = true;
+      wd.farX0 = wd.cx;
+      wd.nearX = W * 0.5;
+      boilerSetFrame(0, BOILER_T.blend);
+    } else if (st === 'charge_spin' || st === 'charge_close') {
+      wd.farX0 = wd.cx;
+      wd.nearX = W * (0.48 + (Math.random() - 0.5) * 0.08);
+      boilerSetFrame(0, BOILER_T.blend);
+    } else if (st === 'spin360') {
+      wd.spinSent = false;
+      wd.lastNearX = wd.cx;
+    } else if (st === 'closeup_hold') {
+      wd.lastNearX = wd.cx;
+      boilerSetFrame(4, 0.16);
+    } else if (st === 'retreat') {
+      wd.retreatS0 = wd.s;
+      wd.retreatX0 = wd.cx;
+      wd.farX = W * (0.42 + Math.random() * 0.16);
+    }
+  }
+
+  function updateBoiler(dt) {
+    if (!wd) return;
+    wd.t += dt;
+    const T = BOILER_T;
+    const st = wd.state;
+    wd.stT += dt;
+    let speedK = 0.25;
+
+    if (st === 'far') {
+      if (launched) wd.idle -= dt;
+      wd.s = BOILER_S_FAR * (1 + 0.035 * Math.sin(wd.t * 2.4));
+      wd.cx = wd.farX + Math.sin(wd.t * 0.9) * W * 0.03;
+      wd.visible = true; wd.alpha = Math.min(1, wd.alpha + dt * 2.5);
+      speedK = 0.35;
+      if (wd.idle <= 0) {
+        const atk = boilerChooseNextAttack();
+        boilerSetState(atk === 'sandball' ? 'charge_spin' : 'charge_close');
+      }
+    } else if (st === 'charge_spin') {
+      const u = Math.min(1, wd.stT / T.chargeSpin);
+      wd.s = BOILER_S_FAR + (BOILER_S_SPIN - BOILER_S_FAR) * Math.pow(u, 2.5);
+      wd.cx = wd.farX0 + (W * 0.5 - wd.farX0) * wdSmooth(u) + Math.sin(wd.t * 4.2) * W * 0.012 * u;
+      wd.visible = true; wd.alpha = 1;
+      speedK = 0.45 + 0.55 * u;
+      if (u >= 1) boilerSetState('spin360');
+    } else if (st === 'spin360') {
+      const u = Math.min(1, wd.stT / T.spin360);
+      wd.s = BOILER_S_SPIN + 0.05 * Math.sin(u * Math.PI);
+      wd.cx = W * 0.5 + Math.sin(u * Math.PI * 2) * W * 0.025;
+      wd.visible = true; wd.alpha = 1;
+      speedK = 0.95;
+      // 360° turnaround: 0 (front) -> 1 (side-l) -> 2 (back) -> 3 (side-r) -> 0 (front)
+      const seq = [0, 1, 2, 3, 0];
+      const idx = Math.min(4, Math.floor(u * 4.6));
+      boilerSetFrame(seq[idx], 0.08);
+      if (Math.random() < dt * 28) {
+        const ang = wd.t * 11 + Math.random() * Math.PI * 2;
+        const rad = wd.mechW * (0.45 + Math.random() * 0.35);
+        const px = wd.cx + Math.cos(ang) * rad;
+        const py = wd.baseY - wd.mechH * (0.15 + Math.random() * 0.65);
+        if (wd.dust.length < 130) {
+          wd.dust.push({
+            x: px, y: py,
+            vx: -Math.sin(ang) * 2.8, vy: -0.6 - Math.random() * 1.2,
+            r: 4 + Math.random() * 8, life: 0, max: 0.45 + Math.random() * 0.35,
+            a: 0.45 + Math.random() * 0.25, front: Math.sin(ang) > 0,
+          });
+        }
+      }
+      if (u >= 1 && !wd.spinSent) {
+        wd.spinSent = true;
+        boilerSetFrame(0, 0.06);
+        boilerSpawnSandBall();
+        boilerSetState('retreat');
+      }
+    } else if (st === 'charge_close') {
+      const u = Math.min(1, wd.stT / T.chargeClose);
+      wd.s = BOILER_S_FAR + (BOILER_S_CLOSE - BOILER_S_FAR) * Math.pow(u, 2.7);
+      wd.cx = wd.farX0 + (W * 0.5 - wd.farX0) * wdSmooth(u) + Math.sin(wd.t * 5.0) * W * 0.015 * u;
+      wd.visible = true; wd.alpha = 1;
+      speedK = 0.5 + 0.5 * u;
+      if (wd.s >= 0.94) boilerSetFrame(4, 0.14);
+      if (u >= 1) boilerSetState('closeup_hold');
+    } else if (st === 'closeup_hold') {
+      const u = Math.min(1, wd.stT / T.closeupHold);
+      const sw = Math.max(0, Math.min(1, (wd.stT - 0.18) / 0.45));
+      const lunge = Math.sin(sw * Math.PI);
+      wd.s = BOILER_S_CLOSE + 0.08 * lunge + 0.015 * Math.sin(wd.t * 5.5);
+      wd.cx = W * 0.5 + Math.sin(wd.t * 2.2) * W * 0.025 - lunge * W * 0.03;
+      wd.visible = true; wd.alpha = 1;
+      speedK = 0.85;
+      if (!wd.swiped && wd.stT >= 0.25) {
+        wd.swiped = true;
+        wd.clawSlashT = 1.15;
+        bumpCam(9.0);
+        wd.cam.v += -4.2 * 60;
+        spawnDust(W * 0.5, H * 0.45, 'rgb(235,190,120)', 34, { spread: 3.4, up: 1.8, big: true, long: true, jitter: 70 });
+        spawnDust(W * 0.5, H * 0.72, 'rgb(210,165,105)', 24, { ground: true, hemisphere: true, spread: 2.8, up: 2.6, big: true, long: true, jitter: 65 });
+      }
+      if (u >= 1) boilerSetState('retreat');
+    } else if (st === 'retreat') {
+      const u = Math.min(1, wd.stT / T.retreat);
+      const e = wdSmooth(u);
+      const s0 = wd.retreatS0 != null ? wd.retreatS0 : BOILER_S_CLOSE;
+      wd.s = s0 + (BOILER_S_FAR - s0) * e;
+      wd.cx = (wd.retreatX0 != null ? wd.retreatX0 : W * 0.5) + (wd.farX - (wd.retreatX0 != null ? wd.retreatX0 : W * 0.5)) * e;
+      wd.visible = true; wd.alpha = 1;
+      speedK = 0.75 * (1 - 0.5 * e);
+      if (wd.s < 0.90 && wd.cur === 4) boilerSetFrame(0, 0.16);
+      if (u >= 1) boilerSetState('far');
+    } else if (st === 'dying') {
+      wd.visible = false;
+      wd.sandBall = null;
+      speedK = 0.1;
+    }
+
+    wd.speedK += (speedK - wd.speedK) * Math.min(1, dt * 4.5);
+    wd.wheelPhase = ((wd.wheelPhase || 0) + dt * (5.5 + wd.speedK * 18.0)) % 1;
+    if (wd.clawSlashT > 0) wd.clawSlashT = Math.max(0, wd.clawSlashT - dt);
+    if (wd.dodgeFlashT > 0) wd.dodgeFlashT = Math.max(0, wd.dodgeFlashT - dt);
+
+    if (wd.blend) {
+      const dur = wd.blend.dur || T.blend;
+      wd.blend.t += dt / Math.max(0.02, dur);
+      if (wd.blend.t >= 1) wd.blend = null;
+    }
+    wd.active = wd.blend ? (wd.blend.t < 0.5 ? wd.blend.from : wd.blend.to) : wd.cur;
+
+    if (wd.sandBall) {
+      const sb = wd.sandBall;
+      sb.age += dt;
+      sb.vy += sb.ay * dt;
+      sb.y += sb.vy * dt;
+      sb.rot += dt * 7.5;
+      if (paddle) {
+        const safeMargin = Math.min(W * 0.34, Math.max(paddle.w + 14, 72));
+        sb.safeMargin = safeMargin;
+        sb.leftEdge = safeMargin;
+        sb.rightEdge = W - safeMargin;
+        sb.rx = Math.max(24, (sb.rightEdge - sb.leftEdge) * 0.5);
+      }
+      if (Math.random() < dt * 40 && wd.dust.length < 150) {
+        wd.dust.push({
+          x: sb.x + (Math.random() - 0.5) * sb.rx * 1.6,
+          y: sb.y - sb.ry * 0.4 + (Math.random() - 0.5) * sb.ry * 0.6,
+          vx: (Math.random() - 0.5) * 2.2,
+          vy: -1.8 - Math.random() * 2.4,
+          r: 6 + Math.random() * 12,
+          life: 0, max: 0.45 + Math.random() * 0.3,
+          a: 0.55, front: true,
+        });
+      }
+      if (!sb.hit && paddle && !gameOver && !won) {
+        const pL = paddle.x, pR = paddle.x + paddle.w;
+        const pT = paddle.y, pB = paddle.y + paddle.h;
+        const overlapY = (sb.y + sb.ry * 0.88 > pT) && (sb.y - sb.ry * 0.88 < pB);
+        const overlapX = (pR > sb.leftEdge) && (pL < sb.rightEdge);
+        if (overlapY && overlapX) {
+          sb.hit = true;
+          bumpCam(8.5);
+          spawnDust(paddle.x + paddle.w * 0.5, paddle.y, 'rgb(230,180,105)', 30, { spread: 3.0, up: 2.2, big: true, long: true, jitter: 45 });
+          loseLife();
+        } else if (!sb.dodged && sb.y - sb.ry * 0.88 > pB) {
+          sb.dodged = true;
+          wd.dodgeFlashT = 0.9;
+          spawnDust(paddle.x + paddle.w * 0.5, paddle.y, 'rgb(245,215,155)', 12, { spread: 1.8, up: 1.2, jitter: 20 });
+        }
+      }
+      if (sb.y - sb.ry > H + 60) wd.sandBall = null;
+    }
+
+    wardenPlace();
+    wardenCamUpdate(dt);
+
+    if (wd.visible && st !== 'dying') {
+      wardenSpawnWheelDust(dt * 1.45);
+    }
+    for (let i = wd.dust.length - 1; i >= 0; i--) {
+      const p = wd.dust[i];
+      p.life += dt;
+      if (p.life >= p.max) { wd.dust.splice(i, 1); continue; }
+      p.x += p.vx * dt * 60; p.y += p.vy * dt * 60;
+      p.vx *= 0.985; p.r += dt * 6.5 * (0.5 + wd.s);
+    }
+    const sp = (0.65 + wd.speedK * 1.05) * dt;
+    for (const s of wd.streaks) {
+      s.d += sp * (0.25 + 1.75 * s.d);
+      if (s.d > 1.05) { s.d = 0.02 + Math.random() * 0.05; s.a = (Math.random() * 2 - 1) * 0.95; s.l = 0.5 + Math.random(); }
+    }
+    wd.dirtAcc += (6 + wd.speedK * 26) * dt;
+    while (wd.dirtAcc >= 1) {
+      wd.dirtAcc -= 1;
+      if (wd.dirt.length > 68) break;
+      wd.dirt.push({
+        x: Math.random() * W, y: H * (0.76 + Math.random() * 0.22),
+        vx: (Math.random() - 0.5) * 3.4, vy: -(1.6 + Math.random() * 3.5),
+        r: 0.9 + Math.random() * 2.4, life: 0, max: 0.45 + Math.random() * 0.5,
+      });
+    }
+    for (let i = wd.dirt.length - 1; i >= 0; i--) {
+      const p = wd.dirt[i];
+      p.life += dt;
+      if (p.life >= p.max) { wd.dirt.splice(i, 1); continue; }
+      p.x += p.vx * dt * 60; p.y += p.vy * dt * 60; p.vy += 0.16 * dt * 60;
+    }
+    wd.bandPhase = (wd.bandPhase + dt * (0.42 + wd.speedK * 1.05)) % 1;
+    if (wd.speedK > 0.45 && Math.random() < dt * 3.5 * wd.speedK) bumpCam(0.45);
+  }
+
   function updateWarden(dt) {
     if (!wd) return;
+    if (level().boiler) { updateBoiler(dt); return; }
     wd.t += dt;
     const T = WD_T;
     const st = wd.state;
@@ -5539,11 +5837,217 @@
     }
     ctx.globalAlpha = 1;
     ctx.restore();
+    if (level().boiler && wd.visible && wd.state !== 'dying') {
+      drawBoilerMechFX();
+    }
     wardenDrawDust(true);
+  }
+
+  function drawBoilerMechFX() {
+    const mw = wd.mechW, mh = wd.mechH;
+    const oy = wd.baseY - mh;
+    const phase = wd.wheelPhase || 0;
+    const spd = Math.max(0.2, wd.speedK || 0.3);
+
+    // 1. Ruedas girando a toda velocidad hacia el jugador (frames 0..3: cuerpo completo)
+    if (wd.active !== 4 && mw > 26) {
+      const isSide = (wd.active === 1 || wd.active === 3);
+      const wheels = isSide
+        ? [{ x: wd.cx, y: wd.baseY - mh * 0.105, rx: mw * 0.18, ry: mh * 0.105 }]
+        : [
+            { x: wd.cx - mw * 0.23, y: wd.baseY - mh * 0.105, rx: mw * 0.145, ry: mh * 0.105 },
+            { x: wd.cx + mw * 0.22, y: wd.baseY - mh * 0.105, rx: mw * 0.145, ry: mh * 0.105 },
+          ];
+      for (const wh of wheels) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(wh.x, wh.y, wh.rx, wh.ry, 0, 0, Math.PI * 2);
+        ctx.clip();
+        const nBands = 5;
+        for (let b = 0; b < nBands; b++) {
+          const u = ((b / nBands) + phase) % 1;
+          const by = wh.y - wh.ry + u * wh.ry * 2;
+          const arc = Math.sin(u * Math.PI);
+          ctx.fillStyle = `rgba(235,195,135,${(0.10 + 0.22 * spd) * arc})`;
+          ctx.fillRect(wh.x - wh.rx, by - Math.max(1.5, wh.ry * 0.11), wh.rx * 2, Math.max(2, wh.ry * 0.16));
+          ctx.fillStyle = `rgba(18,12,8,${(0.18 + 0.24 * spd) * arc})`;
+          ctx.fillRect(wh.x - wh.rx, by + Math.max(1.5, wh.ry * 0.08), wh.rx * 2, Math.max(2, wh.ry * 0.14));
+        }
+        const wg = ctx.createLinearGradient(0, wh.y, 0, wh.y + wh.ry);
+        wg.addColorStop(0, 'rgba(230,185,120,0)');
+        wg.addColorStop(1, `rgba(235,190,125,${0.25 + 0.30 * spd})`);
+        ctx.fillStyle = wg;
+        ctx.fillRect(wh.x - wh.rx, wh.y, wh.rx * 2, wh.ry);
+        ctx.restore();
+      }
+    }
+
+    // 2. Pulso y chispas azules en las chimeneas superiores de caldera
+    const flick = 0.72 + 0.28 * Math.sin(wd.t * 28) * Math.cos(wd.t * 17);
+    const fxY = oy + mh * (wd.active === 4 ? 0.05 : 0.045);
+    const chimneys = wd.active === 4 ? [-0.19, -0.09, 0.14, 0.22] : [-0.17, -0.08, 0.11];
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < chimneys.length; i++) {
+      const fx = wd.cx + mw * chimneys[i];
+      const rad = Math.max(4, mw * 0.055) * flick;
+      const g = ctx.createRadialGradient(fx, fxY, 0, fx, fxY, rad);
+      g.addColorStop(0, 'rgba(140,220,255,0.42)');
+      g.addColorStop(0.5, 'rgba(50,150,255,0.18)');
+      g.addColorStop(1, 'rgba(20,90,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(fx, fxY, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 3. Vórtice de arena y telégrafo de carga durante el giro de 360°
+    if (wd.state === 'spin360') {
+      const u = Math.min(1, wd.stT / BOILER_T.spin360);
+      const cy = wd.baseY - mh * 0.44;
+      ctx.save();
+      for (let r = 0; r < 3; r++) {
+        const ang = wd.t * (8 + r * 3) + r * 2.1;
+        const rx = mw * (0.48 + r * 0.14) * (0.65 + 0.45 * u);
+        const ry = mh * (0.09 + r * 0.03);
+        ctx.strokeStyle = `rgba(235,190,115,${0.25 + 0.40 * u})`;
+        ctx.lineWidth = Math.max(2, mw * 0.02);
+        ctx.beginPath();
+        ctx.ellipse(wd.cx, cy + (r - 1) * mh * 0.12, rx, ry, Math.sin(ang) * 0.14, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (u > 0.35) {
+        const charge = (u - 0.35) / 0.65;
+        const sr = Math.max(10, mw * 0.36 * charge);
+        const sg = ctx.createRadialGradient(wd.cx - sr * 0.25, cy - sr * 0.25, sr * 0.1, wd.cx, cy, sr);
+        sg.addColorStop(0, `rgba(255,230,175,${0.85 * charge})`);
+        sg.addColorStop(0.55, `rgba(210,155,80,${0.78 * charge})`);
+        sg.addColorStop(1, 'rgba(130,85,35,0)');
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(wd.cx, cy, sr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawBoilerFrontFX() {
+    if (!wd) return;
+    const padW = paddle ? paddle.w : Math.max(60, W * 0.18);
+    const safeMargin = Math.min(W * 0.34, Math.max(padW + 14, 72));
+
+    const showSafeCues = (wd.state === 'spin360' && wd.stT > BOILER_T.spin360 * 0.32) || !!wd.sandBall;
+    if (showSafeCues) {
+      const pulse = 0.55 + 0.45 * Math.sin(wd.t * 18);
+      ctx.save();
+      ctx.fillStyle = `rgba(255,140,40,${0.05 + 0.05 * pulse})`;
+      ctx.fillRect(safeMargin, H * 0.55, W - safeMargin * 2, H * 0.45);
+      ctx.fillStyle = `rgba(95,245,165,${0.10 + 0.10 * pulse})`;
+      ctx.fillRect(0, H * 0.70, safeMargin, H * 0.30);
+      ctx.fillRect(W - safeMargin, H * 0.70, safeMargin, H * 0.30);
+      ctx.fillStyle = `rgba(150,255,195,${0.65 + 0.35 * pulse})`;
+      ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('◄ AQUÍ', safeMargin * 0.5, H * 0.77);
+      ctx.fillText('AQUÍ ►', W - safeMargin * 0.5, H * 0.77);
+      ctx.restore();
+    }
+
+    if (wd.sandBall) {
+      const sb = wd.sandBall;
+      ctx.save();
+      ctx.translate(sb.x, sb.y);
+      const tailG = ctx.createLinearGradient(0, -sb.ry * 2.1, 0, sb.ry * 0.4);
+      tailG.addColorStop(0, 'rgba(225,180,110,0)');
+      tailG.addColorStop(1, 'rgba(225,175,105,0.45)');
+      ctx.fillStyle = tailG;
+      ctx.beginPath();
+      ctx.ellipse(0, -sb.ry * 0.75, sb.rx * 0.96, sb.ry * 1.25, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const bg = ctx.createRadialGradient(-sb.rx * 0.25, -sb.ry * 0.28, sb.rx * 0.08, 0, 0, Math.max(sb.rx, sb.ry));
+      bg.addColorStop(0, '#f5d9a0');
+      bg.addColorStop(0.45, '#cfa05a');
+      bg.addColorStop(0.82, '#8d5d28');
+      bg.addColorStop(1, '#4d3012');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, sb.rx, sb.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(0, 0, sb.rx, sb.ry, 0, 0, Math.PI * 2);
+      ctx.clip();
+      for (let i = 0; i < 14; i++) {
+        const a = sb.rot + i * 0.95;
+        const rr = 0.22 + (i % 5) * 0.16;
+        const px = Math.cos(a) * sb.rx * rr;
+        const py = Math.sin(a * 1.15) * sb.ry * rr;
+        const pr = Math.max(4, sb.rx * (0.05 + (i % 3) * 0.03));
+        ctx.fillStyle = (i & 1) ? 'rgba(65,40,16,0.42)' : 'rgba(255,230,175,0.34)';
+        ctx.beginPath();
+        ctx.arc(px, py, pr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = 'rgba(255,225,165,0.58)';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, sb.rx * 1.03, sb.ry * 1.03, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (wd.clawSlashT > 0) {
+      const k = Math.min(1, wd.clawSlashT / 1.15);
+      ctx.save();
+      if (k > 0.72) {
+        const fl = (k - 0.72) / 0.28;
+        ctx.fillStyle = `rgba(255,215,150,${0.28 * fl})`;
+        ctx.fillRect(0, 0, W, H);
+      }
+      const progress = Math.min(1, (1 - k) * 4.5);
+      const offsets = [-0.14, -0.04, 0.06, 0.16];
+      for (let i = 0; i < offsets.length; i++) {
+        const x0 = W * (0.86 + offsets[i] * 0.65);
+        const y0 = H * (0.14 + i * 0.04);
+        const x1 = x0 + (W * (0.14 + offsets[i] * 0.75) - x0) * progress;
+        const y1 = y0 + (H * (0.76 + i * 0.04) - y0) * progress;
+        ctx.strokeStyle = `rgba(255,155,55,${0.75 * k})`;
+        ctx.lineWidth = (12 - i * 1.2) * k + 2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.quadraticCurveTo((x0 + x1) * 0.5 + W * 0.05, (y0 + y1) * 0.5 - H * 0.04, x1, y1);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(255,248,225,${0.90 * k})`;
+        ctx.lineWidth = (4.5 - i * 0.4) * k + 1;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.quadraticCurveTo((x0 + x1) * 0.5 + W * 0.05, (y0 + y1) * 0.5 - H * 0.04, x1, y1);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (wd.dodgeFlashT > 0) {
+      const a = Math.min(1, wd.dodgeFlashT / 0.9);
+      ctx.save();
+      ctx.fillStyle = `rgba(155,255,195,${a})`;
+      ctx.font = 'bold 16px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('¡ESQUIVADO!', paddle ? paddle.x + paddle.w * 0.5 : W * 0.5, (paddle ? paddle.y : H * 0.85) - 18 - (1 - a) * 18);
+      ctx.restore();
+    }
   }
 
   function drawWardenFront() {
     if (!wd) return;
+    if (level().boiler) drawBoilerFrontFX();
     const hy = wd.horizonY || H * 0.25;
     const vpx = W * 0.5;
     ctx.save();
@@ -5587,7 +6091,9 @@
 
   function wardenHintTitle() {
     hint.classList.add('show');
-    hint.innerHTML = '<strong>Nivel 9 — Mactronic Warden</strong><span>Te persigue por el desierto · ¡Toca para lanzar!</span>';
+    hint.innerHTML = level().boiler
+      ? '<strong>Nivel 10 — Boiler Unit B-07</strong><span>Giro 360° con bola de arena y zarpazo · ¡Toca para lanzar!</span>'
+      : '<strong>Nivel 9 — Mactronic Warden</strong><span>Te persigue por el desierto · ¡Toca para lanzar!</span>';
   }
 
   /** buildLevel() para el nivel 9. */
@@ -5607,12 +6113,14 @@
       F: pack.vis.length, vis: pack.vis, col: pack.col, layers: pack.layers, regTotal: pack.regTotal,
       idByKey: pack.idByKey,
       start: bricks.length, live: bricks.length, collapsed: false,
-      state: 'far', stT: 0, idle: WD_T.firstFar, firstIdle: false,
-      t: 0, s: WD_S_FAR, cx: farX, farX, farX0: farX, nearX: W * 0.5, lastNearX: W * 0.5,
-      visible: true, alpha: 1, speedK: 0.15,
+      state: 'far', stT: 0, idle: level().boiler ? BOILER_T.firstFar : WD_T.firstFar, firstIdle: false,
+      t: 0, s: level().boiler ? BOILER_S_FAR : WD_S_FAR, cx: farX, farX, farX0: farX, nearX: W * 0.5, lastNearX: W * 0.5,
+      visible: true, alpha: 1, speedK: level().boiler ? 0.30 : 0.15,
       cur: 0, active: 0, blend: null, placedKey: '', gridDirty: true,
       mechW: 1, mechH: 1, baseY: H * 0.3, horizonY: wardenHorizonY(),
       dust: [], dustAcc: 0, dirt: [], dirtAcc: 0, bandPhase: 0, swiped: false,
+      wheelPhase: 0, sandBall: null, clawSlashT: 0, dodgeFlashT: 0, lastAttack: null,
+      retreatS0: BOILER_S_CLOSE, retreatX0: farX, spinSent: false,
       streaks: [],
       cam: { y: 0, v: 0, t: 0, tv: 0, zp: 0, nextBump: 1.2 },
     };
@@ -5719,6 +6227,21 @@
     camY() { return wd ? wd.cam.y : 0; },
     gotoNext() { return startNextLevel(); },
     levelIndex() { return levelIndex; },
+    triggerBoilerAttack(kind) {
+      if (!wd || !level().boiler) return;
+      launched = true;
+      hint.classList.remove('show');
+      if (kind === 'sandball') { wd.lastAttack = 'sandball'; boilerSetState('charge_spin'); }
+      else if (kind === 'spin360') { wd.s = BOILER_S_SPIN; wd.cx = W * 0.5; boilerSetState('spin360'); }
+      else if (kind === 'swipe') { wd.lastAttack = 'swipe'; boilerSetState('charge_close'); }
+      else if (kind === 'closeup') { wd.s = BOILER_S_CLOSE; wd.cx = W * 0.5; boilerSetState('closeup_hold'); }
+      wardenPlace();
+    },
+    spawnSandBallNow() { if (wd && level().boiler) boilerSpawnSandBall(); return wd ? wd.sandBall : null; },
+    getSandBall() { return wd && wd.sandBall ? Object.assign({}, wd.sandBall) : null; },
+    setPaddleX(x) { if (paddle) paddle.x = Math.max(6, Math.min(W - paddle.w - 6, x)); },
+    paddle() { return paddle ? { x: paddle.x, y: paddle.y, w: paddle.w, h: paddle.h } : null; },
+    boilerState() { return wd ? { state: wd.state, stT: wd.stT, s: wd.s, cur: wd.cur, active: wd.active, clawSlashT: wd.clawSlashT, hasSandBall: !!wd.sandBall, start: wd.start, live: wd.live } : null; },
   };
 
   function buildLevel() {
@@ -5772,6 +6295,7 @@
     brickLayerUpper = null;
 
     if (level().warden) { buildWardenLevel(); return; }
+    wd = null;
 
     if (level().queenBoss) {
       // Queen is backdrop only — no bricks yet; hands spawn after intro
