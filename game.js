@@ -79,6 +79,7 @@
   // ?level=8&phase=torso — saltar a fase de torso (sin manos/cabeza)
   let l8BootSkipToHead = false;
   let l8BootSkipToTorso = false;
+  let l10BootSkipToDrones = false;
   let l8BootSkipForSave = false;
   let bootMoney = null; // ?money=30000 o ?m=30000
   (function bootLevelFromUrl() {
@@ -118,6 +119,12 @@
         l8BootSkipToTorso = true;
         l8BootSkipToHead = false;
         window.__l8BootArmorRest = true;
+      }
+      if (
+        levelIndex === 9 &&
+        (phase === 'drones' || phase === 'drone' || phase === 'wave2' || phase === 'phase2')
+      ) {
+        l10BootSkipToDrones = true;
       }
       const mRaw = q.get('money') || q.get('m') || q.get('cash') || q.get('dinero');
       if (mRaw != null && String(mRaw).trim() !== '') {
@@ -488,6 +495,7 @@
     }, 700);
   }
   function l8PhaseLabel() {
+    if (level().boiler && wd && wd.phase === 'drones') return 'Fase: Drones';
     if (!level().queenBoss) return '';
     if (l8Phase === 'hands' || l8Phase === 'intro') return 'Fase: Manos';
     if (l8Phase === 'head') return 'Fase: Cabeza';
@@ -2086,7 +2094,7 @@
       window.__gotoNext = false;
       hint.classList.add('show');
       hint.innerHTML = level().boiler
-        ? '<strong>¡Boiler B-07 destruido!</strong><span>¡Zona despejada! Completaste los 10 niveles · Reinicia</span>'
+        ? '<strong>¡Escuadrón destruido!</strong><span>¡Zona despejada! Completaste los 10 niveles · Reinicia</span>'
         : level().warden
           ? '<strong>¡Warden destruido!</strong><span>¡Zona despejada! Completaste los niveles · Reinicia</span>'
           : '<strong>¡Zona despejada!</strong><span>Completaste los niveles · Reinicia</span>';
@@ -4930,8 +4938,32 @@
 
   function wdSmooth(u) { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); }
 
+  const DRONE_L10_SRCS = [
+    'drone-l10-front.png?v=1',
+    'drone-l10-side-r.png?v=1',
+    'drone-l10-side-l.png?v=1',
+  ];
+  let l10DroneFrameCache = null;
+
+  async function loadL10DroneAssets() {
+    if (l10DroneFrameCache) return l10DroneFrameCache;
+    const imgs = await Promise.all(DRONE_L10_SRCS.map((src) => loadImg(src)));
+    l10DroneFrameCache = imgs.map((img) => {
+      const w = img.naturalWidth, h = img.naturalHeight;
+      const off = document.createElement('canvas');
+      off.width = w; off.height = h;
+      const c = off.getContext('2d', { willReadFrequently: true });
+      c.drawImage(img, 0, 0);
+      return { w, h, data: c.getImageData(0, 0, w, h).data };
+    });
+    return l10DroneFrameCache;
+  }
+
   async function loadWardenAssets() {
     const lid = level().id;
+    if (level().boiler && !l10DroneFrameCache) {
+      await loadL10DroneAssets();
+    }
     if (wdFrameCache[lid]) { wdFrameData = wdFrameCache[lid]; return; }
     const defs = level().wardenFrames || [];
     const imgs = await Promise.all(defs.map((d) => loadImg(d.src)));
@@ -5042,8 +5074,13 @@
     return dy + 0.235 * dh;
   }
 
+  function isL10Drones() {
+    return !!(level().boiler && wd && wd.phase === 'drones' && wd.drones);
+  }
+
   function wardenSyncBrick(br) {
     if (!wd) return;
+    if (br && br._drone) { droneSyncBrick(br._drone, br); return; }
     if (br.alive && !br.falling && !br.settled) return;
     if (br.falling && !br.fallColored) {
       br.fallColored = true;
@@ -5165,6 +5202,31 @@
 
   function wardenRecompute() {
     if (!wd) return;
+    if (isL10Drones()) {
+      let totalLive = 0;
+      let allCollapsed = true;
+      for (const D of wd.drones) {
+        const live = droneStanding(D);
+        D.live = live;
+        if (!D.collapsed && live > 0 && live <= D.start * 0.50) {
+          droneCollapse(D);
+        }
+        if (D.collapsed) {
+          D.live = 0;
+        } else {
+          totalLive += D.live;
+          allCollapsed = false;
+        }
+      }
+      wd.live = totalLive;
+      structureCount = totalLive;
+      updateHud();
+      if (allCollapsed && totalLive === 0) {
+        wd.collapsed = true;
+        maybeWin();
+      }
+      return;
+    }
     const live = wardenStanding();
     wd.live = live;
     structureCount = live;
@@ -5173,6 +5235,17 @@
       structureCount = wardenStanding();
       wd.visible = false;
       originX = -1e5;
+      // Level 10: after Boiler Unit B-07 collapses, immediately transition to Phase 2 (2 Drones) instead of winning
+      if (level().boiler) {
+        if (!wd.dronesQueued) {
+          wd.dronesQueued = true;
+          wd.dronesTransitionT = 0.65;
+          wd.sandBall = null;
+          wd.clawSlashT = 0;
+        }
+        updateHud();
+        return;
+      }
     }
     updateHud();
     maybeWin();
@@ -5189,6 +5262,7 @@
   /** Lejos (ladrillos diminutos): un golpe de bola rompe un racimo del tamaño de la bola. */
   function wardenClusterAfterHit(br0) {
     if (!wd || !ball) return;
+    if (br0 && br0._drone) { droneClusterAfterHit(br0._drone, br0); return; }
     const r = ball.r * 0.9;
     if (cellScreen > ball.r * 0.45) return;
     const cx = br0.x + br0.w / 2, cy = br0.y + br0.h / 2;
@@ -5219,6 +5293,7 @@
   /** Bomba / explosión sobre el mech: lote ligero (nunca miles de partículas). */
   function wardenExplode(x, y, R, pts) {
     if (!wd) return 0;
+    if (isL10Drones()) return dronesExplode(x, y, R, pts);
     const r2 = R * R;
     const hit = [];
     const cs = cellScreen;
@@ -5644,9 +5719,774 @@
     if (wd.speedK > 0.45 && Math.random() < dt * 3.5 * wd.speedK) bumpCam(0.45);
   }
 
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // NIVEL 10 — FASE 2: 2 DRONES INTERCEPTORES VTOL EN 3D (mismo desierto)
+  // ═══════════════════════════════════════════════════════════════════════════
+  function wardenDustUpdate(dt) {
+    if (!wd) return;
+    for (let i = wd.dust.length - 1; i >= 0; i--) {
+      const p = wd.dust[i];
+      p.life += dt;
+      if (p.life >= p.max) { wd.dust.splice(i, 1); continue; }
+      p.x += p.vx * dt * 60; p.y += p.vy * dt * 60;
+      p.vx *= 0.985; p.r += dt * 5.5;
+    }
+    const sp = (0.65 + wd.speedK * 1.05) * dt;
+    for (const s of wd.streaks) {
+      s.d += sp * (0.25 + 1.75 * s.d);
+      if (s.d > 1.05) { s.d = 0.02 + Math.random() * 0.05; s.a = (Math.random() * 2 - 1) * 0.95; s.l = 0.5 + Math.random(); }
+    }
+    wd.dirtAcc += (6 + wd.speedK * 24) * dt;
+    while (wd.dirtAcc >= 1) {
+      wd.dirtAcc -= 1;
+      if (wd.dirt.length > 68) break;
+      wd.dirt.push({
+        x: Math.random() * W, y: H * (0.76 + Math.random() * 0.22),
+        vx: (Math.random() - 0.5) * 3.4, vy: -(1.6 + Math.random() * 3.5),
+        r: 0.9 + Math.random() * 2.4, life: 0, max: 0.45 + Math.random() * 0.5,
+      });
+    }
+    for (let i = wd.dirt.length - 1; i >= 0; i--) {
+      const p = wd.dirt[i];
+      p.life += dt;
+      if (p.life >= p.max) { wd.dirt.splice(i, 1); continue; }
+      p.x += p.vx * dt * 60; p.y += p.vy * dt * 60; p.vy += 0.16 * dt * 60;
+    }
+    wd.bandPhase = (wd.bandPhase + dt * (0.42 + wd.speedK * 1.05)) % 1;
+  }
+
+  const DRONE_C = 60, DRONE_R = 60, DRONE_LP = 4;
+  const DRONE_S_FAR = 0.28;
+  const DRONE_S_NEAR = 0.85;
+
+  function droneBuildCanon() {
+    const fdata = l10DroneFrameCache;
+    if (!fdata || fdata.length < 3) return null;
+    const C = DRONE_C, R = DRONE_R, N = C * R, LP = DRONE_LP;
+    const F = 3;
+    const vis = [], col = [];
+    for (let f = 0; f < F; f++) {
+      const fd = fdata[f];
+      const m = new Uint8Array(N);
+      const rgb = new Uint8Array(N * 3);
+      const d = fd.data;
+      for (let j = 0; j < R; j++) {
+        const y0 = Math.max(0, Math.floor((j / R) * fd.h));
+        const y1 = Math.min(fd.h, Math.max(y0 + 1, Math.ceil(((j + 1) / R) * fd.h)));
+        for (let i = 0; i < C; i++) {
+          const x0 = Math.max(0, Math.floor((i / C) * fd.w));
+          const x1 = Math.min(fd.w, Math.max(x0 + 1, Math.ceil(((i + 1) / C) * fd.w)));
+          let n = 0, tot = 0, r = 0, g = 0, b = 0;
+          for (let y = y0; y < y1; y++) {
+            let p = (y * fd.w + x0) * 4;
+            for (let x = x0; x < x1; x++, p += 4) {
+              tot++;
+              if (d[p + 3] < 40) continue;
+              n++; r += d[p]; g += d[p + 1]; b += d[p + 2];
+            }
+          }
+          if (tot > 0 && n / tot >= 0.45) {
+            const k = j * C + i;
+            m[k] = 1;
+            rgb[k * 3] = (r / n) | 0; rgb[k * 3 + 1] = (g / n) | 0; rgb[k * 3 + 2] = (b / n) | 0;
+          }
+        }
+      }
+      vis.push(m); col.push(rgb);
+    }
+    const list = [];
+    const idByKey = new Int32Array(N).fill(-1);
+    for (let k = 0; k < N; k++) {
+      let f0 = -1;
+      for (let f = 0; f < F; f++) if (vis[f][k]) { f0 = f; break; }
+      if (f0 < 0) continue;
+      const ix = k % C, iy = (k / C) | 0;
+      idByKey[k] = list.length;
+      list.push({
+        ix, iy, key: k,
+        baseX: ix * LP, baseY: iy * LP,
+        x: -1e5, y: -1e5, w: 1, h: 1,
+        color: 'rgb(' + col[f0][k * 3] + ',' + col[f0][k * 3 + 1] + ',' + col[f0][k * 3 + 2] + ')',
+        hp: 1, maxHp: 1,
+        alive: true, falling: false, settled: false, vx: 0, vy: 0,
+        layer: null, hid: true, _drone: null,
+      });
+    }
+    const layers = [];
+    for (let f = 0; f < F; f++) {
+      const cv = document.createElement('canvas');
+      cv.width = C * LP; cv.height = R * LP;
+      const lc = cv.getContext('2d');
+      for (let k = 0; k < N; k++) {
+        if (!vis[f][k]) continue;
+        const x = (k % C) * LP, y = ((k / C) | 0) * LP;
+        lc.fillStyle = 'rgb(' + col[f][k * 3] + ',' + col[f][k * 3 + 1] + ',' + col[f][k * 3 + 2] + ')';
+        lc.fillRect(x, y, LP, LP);
+      }
+      layers.push(cv);
+    }
+    return { vis, col, layers, list, idByKey };
+  }
+
+  function droneStanding(D) {
+    let n = 0;
+    const arr = D.bricks;
+    for (let i = 0; i < arr.length; i++) {
+      const b = arr[i];
+      if (b.alive && !b.falling && !b.settled) n++;
+    }
+    return n;
+  }
+
+  function droneSyncBrick(D, br) {
+    if (!D || !br) return;
+    if (br.falling && !br.fallColored) {
+      br.fallColored = true;
+      const a = D.col[D.active];
+      if (a && D.vis[D.active][br.key]) {
+        br.color = 'rgb(' + a[br.key * 3] + ',' + a[br.key * 3 + 1] + ',' + a[br.key * 3 + 2] + ')';
+      }
+    }
+    const gi = br.iy * DRONE_C + br.ix;
+    if (D.grid && D.grid[gi] >= 0) D.grid[gi] = -1;
+    for (const cv of D.layers) {
+      cv.getContext('2d').clearRect(br.ix * DRONE_LP, br.iy * DRONE_LP, DRONE_LP, DRONE_LP);
+    }
+  }
+
+  function droneQuietKill(D, br) {
+    if (!br || !br.alive || br.falling || br.settled) return;
+    br.alive = false; br.falling = false; br.settled = false;
+    droneSyncBrick(D, br);
+  }
+
+  function droneSetFrame(D, want, blendDur) {
+    if (!D || want === D.cur) return;
+    if (blendDur > 0) D.blend = { from: D.cur, to: want, t: 0, dur: blendDur };
+    else D.blend = null;
+    D.cur = want;
+    D.active = want;
+    D.gridDirty = true;
+  }
+
+  function droneGridRebuild(D) {
+    D.grid.fill(-1);
+    if (D.collapsed || !D.visible) return;
+    const vm = D.vis[D.active];
+    const arr = D.bricks;
+    for (let i = 0; i < arr.length; i++) {
+      const b = arr[i];
+      if (!b.alive || b.falling || b.settled || !vm[b.key]) continue;
+      D.grid[b.iy * DRONE_C + b.ix] = i;
+    }
+  }
+
+  function dronePlace(D) {
+    const hy = wardenHorizonY();
+    const nearT = Math.max(0, Math.min(1, (D.s - DRONE_S_FAR) / (DRONE_S_NEAR - DRONE_S_FAR)));
+    const maxDim = Math.min(W * 0.46, H * 0.35);
+    const mechW = maxDim * D.s;
+    const mechH = mechW;
+    const bob = Math.sin((wd ? wd.t : 0) * 3.2 + D.bobPhase) * (5 + 7 * nearT);
+    const baseY = hy + H * 0.04 + (H * 0.48 - (hy + H * 0.04)) * Math.pow(nearT, 0.85) + bob;
+    D.mechW = mechW;
+    D.mechH = mechH;
+    D.baseY = baseY;
+    D.cy = baseY - mechH * 0.5;
+    const show = D.visible && !D.collapsed;
+    D.originX = show ? D.x - mechW * 0.5 : -1e5;
+    D.originY = baseY - mechH;
+    D.cellScreen = Math.max(0.05, mechW / DRONE_C);
+    const bp = D.cellScreen + 1;
+    const stateKey = (show ? 1 : 0) + ':' + D.active;
+    const rebuild = stateKey !== D.placedKey || D.gridDirty;
+    D.placedKey = stateKey;
+    D.gridDirty = false;
+    const vm = D.vis[D.active];
+    const arr = D.bricks;
+    for (let i = 0; i < arr.length; i++) {
+      const b = arr[i];
+      if (!b.alive || b.falling || b.settled) continue;
+      if (!show || !vm[b.key]) { b.hid = true; b.x = -1e5; b.y = -1e5; continue; }
+      b.hid = false;
+      b.x = D.originX + b.ix * D.cellScreen;
+      b.y = D.originY + b.iy * D.cellScreen;
+      b.w = bp; b.h = bp;
+    }
+    if (rebuild) droneGridRebuild(D);
+  }
+
+  function droneCollapse(D) {
+    if (!D || D.collapsed) return;
+    D.collapsed = true;
+    D.visible = false;
+    const stand = [];
+    for (const b of D.bricks) if (b.alive && !b.falling && !b.settled) stand.push(b);
+    let nVis = 0;
+    for (const b of stand) if (!b.hid) nVis++;
+    const stride = Math.max(1, Math.ceil(nVis / 220));
+    let k = 0;
+    const a = D.col[D.active];
+    for (const b of stand) {
+      if (!b.hid && (k++ % stride) === 0) {
+        if (a) b.color = 'rgb(' + a[b.key * 3] + ',' + a[b.key * 3 + 1] + ',' + a[b.key * 3 + 2] + ')';
+        b.fallColored = true;
+        b.falling = true;
+        b.vx = (Math.random() - 0.5) * 2.4;
+        b.vy = -0.6 + Math.random() * 1.6;
+      } else {
+        b.alive = false; b.falling = false; b.settled = false;
+      }
+    }
+    D.grid.fill(-1);
+    for (const cv of D.layers) cv.getContext('2d').clearRect(0, 0, cv.width, cv.height);
+    window.__hudBrickDirty = true;
+    const cx = D.x, cy = D.cy;
+    for (let i = 0; i < 4; i++) {
+      const px = cx + (Math.random() - 0.5) * D.mechW * 0.7;
+      const py = cy + (Math.random() - 0.5) * D.mechH * 0.7;
+      spawnDust(px, py, 'rgb(255,200,60)', 12, { spread: 2.4, up: 2.4, big: true, long: true, jitter: 16 });
+      spawnDust(px, py, 'rgb(190,150,95)', 12, { ground: true, hemisphere: true, spread: 2.0, up: 1.8, big: true, long: true, jitter: 18 });
+    }
+    spawnCoinFly(cx, cy, 6);
+    bumpCam(6);
+  }
+
+  function droneClusterAfterHit(D, br0) {
+    if (!D || !ball) return;
+    const r = ball.r * 0.85;
+    if (D.cellScreen > ball.r * 0.48) return;
+    const cx = br0.x + br0.w / 2, cy = br0.y + br0.h / 2;
+    const span = Math.ceil(r / D.cellScreen) + 1;
+    let n = 0;
+    for (let dy = -span; dy <= span && n < 45; dy++) {
+      const iy = br0.iy + dy;
+      if (iy < 0 || iy >= DRONE_R) continue;
+      for (let dx = -span; dx <= span && n < 45; dx++) {
+        const ix = br0.ix + dx;
+        if (ix < 0 || ix >= DRONE_C) continue;
+        const id = D.grid[iy * DRONE_C + ix];
+        if (id < 0) continue;
+        const b = D.bricks[id];
+        if (!b || !b.alive || b.falling || b.settled) continue;
+        const ddx = b.x + b.w / 2 - cx, ddy = b.y + b.h / 2 - cy;
+        if (ddx * ddx + ddy * ddy > r * r) continue;
+        droneQuietKill(D, b);
+        n++;
+      }
+    }
+    if (n) {
+      window.__hudBrickDirty = true;
+      wardenRecompute();
+    }
+  }
+
+  function dronesExplode(x, y, R, pts) {
+    if (!isL10Drones()) return 0;
+    const r2 = R * R;
+    let totalHit = 0;
+    for (const D of wd.drones) {
+      if (D.collapsed || !D.visible) continue;
+      const cs = D.cellScreen;
+      const ix0 = Math.max(0, Math.floor((x - R - D.originX) / cs) - 1);
+      const ix1 = Math.min(DRONE_C - 1, Math.floor((x + R - D.originX) / cs) + 1);
+      const iy0 = Math.max(0, Math.floor((y - R - D.originY) / cs) - 1);
+      const iy1 = Math.min(DRONE_R - 1, Math.floor((y + R - D.originY) / cs) + 1);
+      const hit = [];
+      for (let iy = iy0; iy <= iy1; iy++) {
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const id = D.grid[iy * DRONE_C + ix];
+          if (id < 0) continue;
+          const b = D.bricks[id];
+          if (!b || !b.alive || b.falling || b.settled) continue;
+          const dx = b.x + b.w / 2 - x, dy = b.y + b.h / 2 - y;
+          if (dx * dx + dy * dy <= r2) hit.push(b);
+        }
+      }
+      let flung = 0;
+      const stride = Math.max(1, Math.ceil(hit.length / 45));
+      for (let i = 0; i < hit.length; i++) {
+        const b = hit[i];
+        if (flung < 55 && (i % stride) === 0) {
+          b.falling = true; b.fallColored = false;
+          const dx = b.x + b.w / 2 - x, dy = b.y + b.h / 2 - y;
+          const d = Math.sqrt(dx * dx + dy * dy) || 1;
+          const f = 2.4 + Math.random() * 3.0;
+          b.vx = (dx / d) * f; b.vy = (dy / d) * f - (1.4 + Math.random() * 2.0);
+          droneSyncBrick(D, b);
+          flung++;
+        } else {
+          droneQuietKill(D, b);
+        }
+      }
+      totalHit += hit.length;
+    }
+    for (const b of bricks) {
+      if (!b.alive || !b.falling) continue;
+      const dx = b.x + b.w / 2 - x, dy = b.y + b.h / 2 - y;
+      if (dx * dx + dy * dy <= r2) { b.alive = false; b.falling = false; }
+    }
+    score += pts * totalHit;
+    if (totalHit) {
+      window.__hudBrickDirty = true;
+      spawnDust(x, y, 'rgb(255,190,60)', 16, { spread: 2.0, up: 2.4, big: true, long: true, jitter: 14 });
+      spawnDust(x, y, 'rgb(165,130,85)', 12, { spread: 1.8, up: 1.8, big: true, long: true, jitter: 16 });
+      if (totalHit >= 4) spawnCoinFly(x, y, Math.min(5, 2 + ((totalHit / 14) | 0)));
+      wardenRecompute();
+    }
+    return totalHit;
+  }
+
+  function droneTurretPos(D) {
+    return {
+      x: D.x,
+      y: D.baseY - D.mechH * 0.36,
+    };
+  }
+
+  function droneSpawnEnergyOrb(D) {
+    if (!wd || !D) return;
+    const tp = droneTurretPos(D);
+    const padX = paddle ? paddle.x + paddle.w * 0.5 : W * 0.5;
+    const padY = paddle ? paddle.y : H - 48;
+    const aimX = padX + (Math.random() - 0.5) * Math.min(90, W * 0.16);
+    const dx = aimX - tp.x;
+    const dy = Math.max(80, padY - tp.y);
+    const dist = Math.hypot(dx, dy) || 1;
+    const spd = Math.max(230, H * 0.40);
+    const baseR = Math.max(10.5, (baseBallR || 10) * 1.12);
+    wd.droneOrbs.push({
+      x: tp.x,
+      y: tp.y,
+      startY: tp.y,
+      startS: Math.max(DRONE_S_FAR, Math.min(1, D.s)),
+      vx: (dx / dist) * spd,
+      vy: (dy / dist) * spd,
+      baseR,
+      scale: D.s,
+      r: baseR * D.s,
+      age: 0,
+      trail: [],
+    });
+    spawnDust(tp.x, tp.y, 'rgb(255,220,90)', 10, { spread: 1.5, up: 0.8, big: false, long: false, jitter: 8 });
+  }
+
+  function spawnOrbShatterParticles(x, y, r) {
+    if (!wd) return;
+    const count = 22;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+      const spd = 75 + Math.random() * 190;
+      const life = 0.38 + Math.random() * 0.32;
+      wd.orbParticles.push({
+        x: x + (Math.random() - 0.5) * r * 0.6,
+        y: y + (Math.random() - 0.5) * r * 0.6,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        r: Math.max(2.2, (r * 0.28) * (0.65 + Math.random() * 0.9)),
+        life,
+        maxLife: life,
+        hot: Math.random() < 0.45,
+      });
+    }
+    if (wd.orbParticles.length > 180) {
+      wd.orbParticles.splice(0, wd.orbParticles.length - 180);
+    }
+  }
+
+  function beginL10DronesPhase(fromBoot) {
+    if (!wd || !l10DroneFrameCache) return;
+    wd.phase = 'drones';
+    wd.state = 'drones';
+    wd.collapsed = false;
+    wd.visible = false;
+    wd.dronesQueued = false;
+    wd.sandBall = null;
+    wd.clawSlashT = 0;
+    wd.droneOrbs = [];
+    wd.orbParticles = [];
+    wd.drones = [];
+
+    const configs = [
+      { id: 0, x: W * 0.27, s: 0.32, targetX: W * 0.26, targetS: 0.56, bobPhase: 0,   fireCd: 2.3 + Math.random() * 1.1 },
+      { id: 1, x: W * 0.73, s: 0.36, targetX: W * 0.74, targetS: 0.62, bobPhase: 2.4, fireCd: 4.3 + Math.random() * 1.3 },
+    ];
+    const allBricks = [];
+    let totalStart = 0;
+    for (const cfg of configs) {
+      const pack = droneBuildCanon();
+      const D = {
+        id: cfg.id,
+        vis: pack.vis, col: pack.col, layers: pack.layers, idByKey: pack.idByKey,
+        bricks: pack.list,
+        grid: new Int32Array(DRONE_C * DRONE_R).fill(-1),
+        start: pack.list.length,
+        live: pack.list.length,
+        collapsed: false,
+        visible: true,
+        cur: cfg.id === 0 ? 1 : 2,
+        active: cfg.id === 0 ? 1 : 2,
+        blend: null,
+        placedKey: '',
+        gridDirty: true,
+        x: cfg.x,
+        s: cfg.s,
+        vx: 0,
+        vs: 0,
+        targetX: cfg.targetX,
+        targetS: cfg.targetS,
+        patrolT: 1.2 + Math.random() * 1.2,
+        bobPhase: cfg.bobPhase,
+        fireState: 'move',
+        fireCd: cfg.fireCd,
+        chargeT: 0,
+        chargeDur: 1.0,
+        forcedFrame: null,
+        mechW: 1, mechH: 1, baseY: H * 0.3, cy: H * 0.25,
+        originX: -1e5, originY: -1e5, cellScreen: 1,
+      };
+      for (const b of D.bricks) {
+        b._drone = D;
+        allBricks.push(b);
+      }
+      dronePlace(D);
+      wd.drones.push(D);
+      totalStart += D.start;
+    }
+
+    cols = DRONE_C; rows = DRONE_R;
+    bricks = allBricks;
+    grid = new Int32Array(DRONE_C * DRONE_R).fill(-1);
+    originX = -1e5; originY = -1e5;
+    cellScreen = wd.drones[0].cellScreen;
+    brickPx = cellScreen + 1;
+    structureStartCount = totalStart;
+    structureCount = totalStart;
+    aliveCount = totalStart;
+    wd.start = totalStart;
+    wd.live = totalStart;
+    window.__hudBrickDirty = true;
+
+    hint.classList.add('show');
+    hint.innerHTML = '<strong>¡Alerta! 2 drones interceptores</strong><span>Rompe sus bolas de energía con la bola</span>';
+    clearTimeout(window.__hintHide);
+    window.__hintHide = setTimeout(() => {
+      if (launched && !gameOver && !paused) hint.classList.remove('show');
+    }, 2800);
+
+    if (!fromBoot) {
+      bumpCam(4);
+      wd.cam.v += -2.0 * 60;
+      spawnDust(W * 0.3, H * 0.25, 'rgb(235,195,120)', 16, { spread: 2.2, up: 1.2, big: true, long: true, jitter: 40 });
+      spawnDust(W * 0.7, H * 0.25, 'rgb(235,195,120)', 16, { spread: 2.2, up: 1.2, big: true, long: true, jitter: 40 });
+    }
+    updateHud();
+  }
+
+  function updateL10Drones(dt) {
+    if (!isL10Drones()) return;
+    wd.t += dt;
+    wd.speedK = 0.55;
+    wardenCamUpdate(dt);
+    wardenDustUpdate(dt);
+
+    const deadzone = W * 0.11;
+    const center = W * 0.5;
+    const padY = paddle ? paddle.y : H - 48;
+
+    for (let idx = 0; idx < wd.drones.length; idx++) {
+      const D = wd.drones[idx];
+      if (D.collapsed) continue;
+
+      if (D.blend) {
+        D.blend.t += dt;
+        if (D.blend.t >= D.blend.dur) D.blend = null;
+      }
+
+      if (D.fireState === 'charge') {
+        D.chargeT += dt;
+        D.vx *= Math.pow(0.06, dt);
+        D.vs *= Math.pow(0.06, dt);
+        if (D.forcedFrame == null) droneSetFrame(D, 0, 0.09);
+        if (D.chargeT >= D.chargeDur) {
+          droneSpawnEnergyOrb(D);
+          D.fireState = 'move';
+          D.chargeT = 0;
+          D.fireCd = 3.5 + Math.random() * 3.0;
+        }
+      } else {
+        if (launched && !gameOver && !won) {
+          D.fireCd -= dt;
+          if (D.fireCd <= 0) {
+            D.fireState = 'charge';
+            D.chargeT = 0;
+            D.chargeDur = 1.0;
+            if (D.forcedFrame == null) droneSetFrame(D, 0, 0.09);
+          }
+        }
+
+        D.patrolT -= dt;
+        if (D.patrolT <= 0) {
+          D.patrolT = 1.4 + Math.random() * 1.6;
+          const margin = Math.max(52, W * 0.14);
+          const bias = idx === 0 ? 0.36 : 0.64;
+          D.targetX = Math.max(margin, Math.min(W - margin, W * (bias + (Math.random() - 0.5) * 0.55)));
+          D.targetS = DRONE_S_FAR + 0.06 + Math.random() * (DRONE_S_NEAR - DRONE_S_FAR - 0.12);
+        }
+
+        let ax = (D.targetX - D.x) * 2.4;
+        let as = (D.targetS - D.s) * 1.8;
+
+        if (launched && ball && ball.vy < -0.5) {
+          const vyPxPerSec = ball.vy * 60;
+          const tCross = (D.cy - ball.y) / vyPxPerSec;
+          if (tCross > 0.04 && tCross < 1.35) {
+            const predX = ball.x + (ball.vx * 60) * tCross;
+            const dx = D.x - predX;
+            const threatW = D.mechW * 0.78 + ball.r * 2.2;
+            if (Math.abs(dx) < threatW) {
+              const urgency = 1 - Math.abs(dx) / threatW;
+              let dir = dx >= 0 ? 1 : -1;
+              if (Math.abs(dx) < 16) dir = D.x < center ? 1 : -1;
+              if (D.x < W * 0.18 && dir < 0) dir = 1;
+              if (D.x > W * 0.82 && dir > 0) dir = -1;
+              ax += dir * (360 + 260 * urgency);
+              const sDir = D.s > 0.58 ? -1 : 1;
+              as += sDir * (0.95 + 0.7 * urgency);
+            }
+          }
+        }
+
+        const other = wd.drones[1 - idx];
+        if (other && !other.collapsed) {
+          const sepX = D.x - other.x;
+          const minSep = (D.mechW + other.mechW) * 0.56 + 24;
+          if (Math.abs(sepX) < minSep) {
+            const push = (1 - Math.abs(sepX) / minSep) * 320;
+            ax += (sepX >= 0 ? 1 : -1) * push;
+          }
+        }
+
+        D.vx += ax * dt;
+        D.vs += as * dt;
+        D.vx *= Math.pow(0.18, dt);
+        D.vs *= Math.pow(0.22, dt);
+        const maxVx = Math.max(210, W * 0.44);
+        D.vx = Math.max(-maxVx, Math.min(maxVx, D.vx));
+        D.vs = Math.max(-0.55, Math.min(0.55, D.vs));
+        D.x += D.vx * dt;
+        D.s += D.vs * dt;
+
+        const margin = Math.max(42, D.mechW * 0.52);
+        if (D.x < margin) { D.x = margin; if (D.vx < 0) D.vx *= -0.4; }
+        if (D.x > W - margin) { D.x = W - margin; if (D.vx > 0) D.vx *= -0.4; }
+        if (D.s < DRONE_S_FAR) { D.s = DRONE_S_FAR; if (D.vs < 0) D.vs = 0; }
+        if (D.s > DRONE_S_NEAR) { D.s = DRONE_S_NEAR; if (D.vs > 0) D.vs = 0; }
+
+        if (D.forcedFrame == null) {
+          let want = 0;
+          if (D.x < center - deadzone) want = 1;
+          else if (D.x > center + deadzone) want = 2;
+          droneSetFrame(D, want, 0.10);
+        }
+      }
+
+      dronePlace(D);
+
+      if (D.s > 0.42 && Math.random() < dt * 8 && wd.dust.length < 130) {
+        const side = Math.random() < 0.5 ? -0.26 : 0.26;
+        wd.dust.push({
+          x: D.x + side * D.mechW,
+          y: D.baseY - D.mechH * 0.16,
+          vx: (Math.random() - 0.5) * 1.2,
+          vy: 1.0 + Math.random() * 1.4,
+          r: (2.5 + Math.random() * 4.5) * D.s,
+          life: 0,
+          max: 0.35 + Math.random() * 0.25,
+          a: 0.28 + Math.random() * 0.2,
+          front: false,
+        });
+      }
+    }
+
+    for (let i = wd.droneOrbs.length - 1; i >= 0; i--) {
+      const orb = wd.droneOrbs[i];
+      orb.age += dt;
+      orb.x += orb.vx * dt;
+      orb.y += orb.vy * dt;
+      const prog = Math.max(0, Math.min(1, (orb.y - orb.startY) / Math.max(1, padY - orb.startY)));
+      orb.scale = Math.max(0.24, Math.min(1.0, orb.startS + (1.0 - orb.startS) * Math.pow(prog, 0.85)));
+      orb.r = orb.baseR * orb.scale;
+      orb.trail.push({ x: orb.x, y: orb.y, r: orb.r, a: 0.72 });
+      if (orb.trail.length > 10) orb.trail.shift();
+      for (const tr of orb.trail) tr.a *= 0.84;
+
+      if (launched && ball && !gameOver && !won) {
+        const bVisualR = ball.r * get3DBallDepthScale(ball);
+        const hitR = Math.max(ball.r, bVisualR) + orb.r + 3;
+        const dx = ball.x - orb.x, dy = ball.y - orb.y;
+        if (dx * dx + dy * dy <= hitR * hitR) {
+          spawnOrbShatterParticles(orb.x, orb.y, orb.r);
+          score += 25;
+          updateHud();
+          wd.droneOrbs.splice(i, 1);
+          continue;
+        }
+      }
+
+      if (paddle && !gameOver && !won && collideCircleAABB(orb.x, orb.y, orb.r * 0.88, paddle)) {
+        spawnOrbShatterParticles(orb.x, orb.y, orb.r * 1.15);
+        bumpCam(5);
+        wd.cam.v += -2.4 * 60;
+        const dealt = loseQuarterLife();
+        hurtFlash = Math.max(hurtFlash, dealt ? 0.45 : 0.25);
+        wd.droneOrbs.splice(i, 1);
+        continue;
+      }
+
+      if (orb.y - orb.r > H + 40 || orb.x < -60 || orb.x > W + 60) {
+        wd.droneOrbs.splice(i, 1);
+      }
+    }
+
+    for (let i = wd.orbParticles.length - 1; i >= 0; i--) {
+      const p = wd.orbParticles[i];
+      p.life -= dt;
+      if (p.life <= 0) { wd.orbParticles.splice(i, 1); continue; }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= Math.pow(0.14, dt);
+      p.vy *= Math.pow(0.14, dt);
+    }
+
+    groundY = Math.max(H * 0.80, wardenHorizonY() + 4);
+  }
+
+  function drawL10Drones() {
+    if (!isL10Drones()) return;
+    const order = wd.drones.slice().sort((a, b) => a.s - b.s);
+    for (const D of order) {
+      if (D.collapsed || !D.visible) continue;
+      const x = D.originX, y = D.originY, w = D.mechW, h = D.mechH;
+
+      ctx.save();
+      const glowY = D.baseY - h * 0.20;
+      const pulse = 0.82 + 0.18 * Math.sin(wd.t * 14 + D.bobPhase);
+      const rotorOffsets = D.active === 0 ? [-0.24, 0.24] : (D.active === 1 ? [-0.20, 0.18] : [0.20, -0.18]);
+      for (const rox of rotorOffsets) {
+        const rx = D.x + rox * w;
+        const gr = w * 0.17 * pulse;
+        const g = ctx.createRadialGradient(rx, glowY, gr * 0.1, rx, glowY + gr * 0.35, gr);
+        g.addColorStop(0, 'rgba(255, 225, 110, 0.45)');
+        g.addColorStop(0.5, 'rgba(255, 185, 45, 0.20)');
+        g.addColorStop(1, 'rgba(255, 160, 20, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(rx, glowY + gr * 0.2, gr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      if (D.blend) {
+        const u = Math.min(1, D.blend.t / D.blend.dur);
+        ctx.globalAlpha = 1 - u;
+        ctx.drawImage(D.layers[D.blend.from], x, y, w, h);
+        ctx.globalAlpha = u;
+        ctx.drawImage(D.layers[D.blend.to], x, y, w, h);
+      } else {
+        ctx.drawImage(D.layers[D.active], x, y, w, h);
+      }
+      ctx.restore();
+
+      if (D.fireState === 'charge') {
+        const tp = droneTurretPos(D);
+        const u = Math.min(1, D.chargeT / Math.max(0.01, D.chargeDur));
+        const cr = Math.max(5, w * 0.11 * (0.45 + 0.75 * u));
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const cg = ctx.createRadialGradient(tp.x, tp.y, cr * 0.1, tp.x, tp.y, cr * 2.1);
+        cg.addColorStop(0, 'rgba(255, 255, 235, 0.96)');
+        cg.addColorStop(0.35, 'rgba(255, 215, 70, 0.85)');
+        cg.addColorStop(0.7, 'rgba(255, 155, 20, 0.35)');
+        cg.addColorStop(1, 'rgba(255, 130, 0, 0)');
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.arc(tp.x, tp.y, cr * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 240, 150, ' + (0.45 + 0.45 * u).toFixed(3) + ')';
+        ctx.lineWidth = Math.max(1.2, 2.2 * D.s);
+        ctx.beginPath();
+        ctx.arc(tp.x, tp.y, cr * (1.55 - 0.55 * u), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawL10DroneFrontFX() {
+    if (!isL10Drones()) return;
+    if (wd.droneOrbs && wd.droneOrbs.length) {
+      ctx.save();
+      for (const orb of wd.droneOrbs) {
+        for (const tr of orb.trail) {
+          if (tr.a < 0.04) continue;
+          ctx.fillStyle = 'rgba(255, 200, 60, ' + (tr.a * 0.35).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.arc(tr.x, tr.y, tr.r * 0.78, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        const g = ctx.createRadialGradient(orb.x, orb.y, orb.r * 0.12, orb.x, orb.y, orb.r * 1.9);
+        g.addColorStop(0, 'rgba(255, 255, 240, 0.98)');
+        g.addColorStop(0.38, 'rgba(255, 220, 75, 0.92)');
+        g.addColorStop(0.72, 'rgba(255, 155, 20, 0.42)');
+        g.addColorStop(1, 'rgba(255, 120, 0, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(orb.x, orb.y, orb.r * 1.9, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#fffbe0';
+        ctx.beginPath();
+        ctx.arc(orb.x, orb.y, orb.r * 0.56, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    if (wd.orbParticles && wd.orbParticles.length) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const p of wd.orbParticles) {
+        const a = Math.max(0, Math.min(1, p.life / p.maxLife));
+        ctx.fillStyle = p.hot
+          ? 'rgba(255, 250, 195, ' + a.toFixed(3) + ')'
+          : 'rgba(255, 190, 45, ' + (a * 0.9).toFixed(3) + ')';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(0.6, p.r * (0.35 + 0.65 * a)), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
   function updateWarden(dt) {
     if (!wd) return;
-    if (level().boiler) { updateBoiler(dt); return; }
+    if (isL10Drones()) { updateL10Drones(dt); return; }
+    if (level().boiler) {
+      if (wd.dronesQueued) {
+        wd.t += dt;
+        wardenCamUpdate(dt);
+        wardenDustUpdate(dt);
+        wd.dronesTransitionT -= dt;
+        if (wd.dronesTransitionT <= 0) beginL10DronesPhase(false);
+        return;
+      }
+      updateBoiler(dt);
+      return;
+    }
     wd.t += dt;
     const T = WD_T;
     const st = wd.state;
@@ -5859,6 +6699,7 @@
   }
 
   function drawWardenMech() {
+    if (isL10Drones()) { drawL10Drones(); return; }
     if (!wd || !wd.visible || wd.collapsed) return;
     ctx.save();
     ctx.imageSmoothingEnabled = true;
@@ -6181,7 +7022,8 @@
 
   function drawWardenFront() {
     if (!wd) return;
-    if (level().boiler) drawBoilerFrontFX();
+    if (isL10Drones()) drawL10DroneFrontFX();
+    else if (level().boiler) drawBoilerFrontFX();
     const hy = wd.horizonY || H * 0.25;
     const vpx = W * 0.5;
     ctx.save();
@@ -6298,8 +7140,13 @@
       speed: Math.min(7.4, 5.4 + Math.min(2, W / 420)) * 0.7 * effectiveBallSpeedMult(),
     };
     stickBallToPaddle();
-    wardenHintTitleSafe();
-    if (bootMoney != null) setTimeout(() => { if (level().warden && !launched && !gameOver) wardenHintTitle(); }, 2800);
+    if (level().boiler && l10BootSkipToDrones) {
+      l10BootSkipToDrones = false;
+      beginL10DronesPhase(true);
+    } else {
+      wardenHintTitleSafe();
+      if (bootMoney != null) setTimeout(() => { if (level().warden && !launched && !gameOver && !isL10Drones()) wardenHintTitle(); }, 2800);
+    }
     updateHud();
     try { noteLevelStart(); } catch (_) {}
     running = true;
@@ -6377,7 +7224,59 @@
     getSandBall() { return wd && wd.sandBall ? Object.assign({}, wd.sandBall) : null; },
     setPaddleX(x) { if (paddle) paddle.x = Math.max(6, Math.min(W - paddle.w - 6, x)); },
     paddle() { return paddle ? { x: paddle.x, y: paddle.y, w: paddle.w, h: paddle.h } : null; },
-    boilerState() { return wd ? { state: wd.state, stT: wd.stT, s: wd.s, cur: wd.cur, active: wd.active, clawSlashT: wd.clawSlashT, hasSandBall: !!wd.sandBall, start: wd.start, live: wd.live } : null; },
+    boilerState() { return wd ? { state: wd.state, stT: wd.stT, s: wd.s, cur: wd.cur, active: wd.active, clawSlashT: wd.clawSlashT, hasSandBall: !!wd.sandBall, start: wd.start, live: wd.live, phase: wd.phase || 'boiler' } : null; },
+    isDrones() { return isL10Drones(); },
+    beginDronesNow() { if (wd && level().boiler) beginL10DronesPhase(false); return isL10Drones(); },
+    dronesState() {
+      if (!isL10Drones()) return null;
+      return {
+        drones: wd.drones.map((D) => ({
+          id: D.id, x: D.x, s: D.s, baseY: D.baseY, mechW: D.mechW, mechH: D.mechH,
+          cur: D.cur, active: D.active, start: D.start, live: D.live, collapsed: D.collapsed,
+          fireState: D.fireState, chargeT: D.chargeT, fireCd: D.fireCd,
+        })),
+        orbs: wd.droneOrbs.map((o) => ({ x: o.x, y: o.y, r: o.r, scale: o.scale, startS: o.startS })),
+        orbParticles: wd.orbParticles.length,
+      };
+    },
+    forceDroneFrame(idx, f) {
+      if (!isL10Drones() || !wd.drones[idx]) return false;
+      const D = wd.drones[idx];
+      D.forcedFrame = f;
+      if (f != null) { droneSetFrame(D, f, 0); dronePlace(D); }
+      return true;
+    },
+    damageDrone(idx, n) {
+      if (!isL10Drones() || !wd.drones[idx]) return [];
+      const D = wd.drones[idx];
+      const keys = [];
+      const vm = D.vis[D.active];
+      for (const b of D.bricks) {
+        if (!b.alive || b.falling || b.settled || !vm[b.key]) continue;
+        keys.push(b.key);
+        if (keys.length >= (n || 10)) break;
+      }
+      for (const k of keys) droneQuietKill(D, D.bricks[D.idByKey[k]]);
+      window.__hudBrickDirty = true;
+      wardenRecompute();
+      return keys;
+    },
+    droneAliveKeys(idx) {
+      if (!isL10Drones() || !wd.drones[idx]) return [];
+      return wd.drones[idx].bricks.filter((b) => b.alive && !b.falling && !b.settled).map((b) => b.key);
+    },
+    triggerDroneFire(idx) {
+      if (!isL10Drones() || !wd.drones[idx]) return false;
+      const D = wd.drones[idx];
+      D.fireState = 'charge'; D.chargeT = 0; D.chargeDur = 1.0;
+      droneSetFrame(D, 0, 0); dronePlace(D);
+      return true;
+    },
+    spawnDroneOrbNow(idx) {
+      if (!isL10Drones() || !wd.drones[idx]) return null;
+      droneSpawnEnergyOrb(wd.drones[idx]);
+      return wd.droneOrbs[wd.droneOrbs.length - 1] || null;
+    },
   };
 
   function buildLevel() {
@@ -7982,7 +8881,7 @@
   function spawnBomb() {
     if (gameOver || won || !launched || l6Transit || l8Intro) return;
     if (level().queenBoss) return; // Queen / hands: no bombs
-    if (level().warden && (!wd || !wd.visible || wd.s < 0.3 || wd.state === 'exit' || wd.collapsed)) return;
+    if (level().warden && (isL10Drones() || !wd || !wd.visible || wd.s < 0.3 || wd.state === 'exit' || wd.collapsed)) return;
     const candidates = [];
     const gather = () => {
       for (const br of bricks) {
@@ -8108,6 +9007,34 @@
         oy = originY + structureDY;
         lx = ball.x; ly = ball.y;
       }
+      if (isL10Drones()) {
+        for (const D of wd.drones) {
+          if (D.collapsed || !D.visible) continue;
+          const dcs = D.cellScreen;
+          const dix0 = Math.floor((ball.x - ball.r - D.originX) / dcs) - 1;
+          const diy0 = Math.floor((ball.y - ball.r - D.originY) / dcs) - 1;
+          const dix1 = Math.floor((ball.x + ball.r - D.originX) / dcs) + 1;
+          const diy1 = Math.floor((ball.y + ball.r - D.originY) / dcs) + 1;
+          for (let iy = diy0; iy <= diy1; iy++) {
+            if (iy < 0 || iy >= DRONE_R) continue;
+            for (let ix = dix0; ix <= dix1; ix++) {
+              if (ix < 0 || ix >= DRONE_C) continue;
+              const id = D.grid[iy * DRONE_C + ix];
+              if (!(id >= 0)) continue;
+              const br = D.bricks[id];
+              if (!br || !br.alive || br.falling || br.settled) continue;
+              if (!collideCircleAABB(ball.x, ball.y, ball.r, br)) continue;
+              hit = br;
+              const flags = bounceFlagsForHit(ball.x, ball.y, ball.r, br);
+              bounceX = flags.bounceX;
+              bounceY = flags.bounceY;
+              break;
+            }
+            if (hit) break;
+          }
+          if (hit) break;
+        }
+      } else {
       const ix0 = Math.floor((lx - ball.r - ox) / cellScreen) - 1;
       const iy0 = Math.floor((ly - ball.r - oy) / cellScreen) - 1;
       const ix1 = Math.floor((lx + ball.r - ox) / cellScreen) + 1;
@@ -8149,6 +9076,7 @@
         if (hit && hit.layer === 'upper') break;
       }
       if (hit && hit.layer === 'upper') break;
+      }
       }
     }
 
@@ -9436,6 +10364,25 @@
   const BALL3D_MIN_FAR = 0.32;
   function get3DBallDepthScale(b) {
     if (!b || !level().warden || !wd || !paddle) return 1;
+    if (isL10Drones()) {
+      const paddleY = paddle.y - (b.r || 0) - ballRestGap();
+      let best = null, bestDx = Infinity;
+      for (const D of wd.drones) {
+        if (D.collapsed || !D.visible) continue;
+        const dx = Math.abs((b.x != null ? b.x : W * 0.5) - D.x);
+        if (dx < bestDx) { bestDx = dx; best = D; }
+      }
+      let enemyNear = 0;
+      let targetY = wd.horizonY != null ? wd.horizonY : wardenHorizonY();
+      if (best) {
+        enemyNear = Math.max(0, Math.min(1, (best.s - DRONE_S_FAR) / Math.max(1e-6, DRONE_S_NEAR - DRONE_S_FAR)));
+        targetY = best.baseY - best.mechH * 0.5;
+      }
+      const enemyBallScale = BALL3D_MIN_FAR + (1 - BALL3D_MIN_FAR) * enemyNear;
+      const upT = Math.max(0, Math.min(1, (paddleY - b.y) / Math.max(1, paddleY - targetY)));
+      const scale = 1 - (1 - enemyBallScale) * upT;
+      return Math.max(BALL3D_MIN_FAR, Math.min(1, scale));
+    }
     const sFar = level().boiler ? BOILER_S_FAR : WD_S_FAR;
     const hidden = !wd.visible || wd.state === 'away' || wd.state === 'dying';
     let enemyNear = 0;
@@ -9522,6 +10469,28 @@
       return false;
     }
     const tryHit = () => {
+      if (isL10Drones()) {
+        for (const D of wd.drones) {
+          if (D.collapsed || !D.visible) continue;
+          const dcs = D.cellScreen;
+          const ix0 = Math.floor((b.x - b.r - D.originX) / dcs) - 1;
+          const iy0 = Math.floor((b.y - b.r - D.originY) / dcs) - 1;
+          const ix1 = Math.floor((b.x + b.r - D.originX) / dcs) + 1;
+          const iy1 = Math.floor((b.y + b.r - D.originY) / dcs) + 1;
+          for (let iy = iy0; iy <= iy1; iy++) {
+            if (iy < 0 || iy >= DRONE_R) continue;
+            for (let ix = ix0; ix <= ix1; ix++) {
+              if (ix < 0 || ix >= DRONE_C) continue;
+              const id = D.grid[iy * DRONE_C + ix];
+              if (id < 0) continue;
+              const br = D.bricks[id];
+              if (!br || !br.alive || br.falling || br.settled) continue;
+              if (collideCircleAABB(b.x, b.y, b.r, br)) return true;
+            }
+          }
+        }
+        return false;
+      }
       if (level().panels) {
         for (let i = 0; i < bricks.length; i++) {
           const br = bricks[i];
@@ -10904,6 +11873,24 @@
       if (d2 > r2) return;
       out.push({ br, d2, cx, cy });
     };
+    if (isL10Drones()) {
+      for (const D of wd.drones) {
+        if (D.collapsed || !D.visible) continue;
+        const dcs = D.cellScreen;
+        const ix0 = Math.max(0, Math.floor((x - radius - D.originX) / dcs) - 1);
+        const ix1 = Math.min(DRONE_C - 1, Math.floor((x + radius - D.originX) / dcs) + 1);
+        const iy0 = Math.max(0, Math.floor((y - radius - D.originY) / dcs) - 1);
+        const iy1 = Math.min(DRONE_R - 1, Math.floor((y + radius - D.originY) / dcs) + 1);
+        for (let iy = iy0; iy <= iy1; iy++) {
+          for (let ix = ix0; ix <= ix1; ix++) {
+            const id = D.grid[iy * DRONE_C + ix];
+            if (id < 0) continue;
+            consider(D.bricks[id]);
+          }
+        }
+      }
+      return;
+    }
     if (level().panels) {
       for (let i = 0; i < bricks.length; i++) consider(bricks[i]);
       return;
@@ -10977,6 +11964,24 @@
       if (bolt.y + r < br.y || bolt.y - r > br.y + br.h) return false;
       return true;
     };
+    if (isL10Drones()) {
+      for (const D of wd.drones) {
+        if (D.collapsed || !D.visible) continue;
+        const dcs = D.cellScreen;
+        const ix0 = Math.max(0, Math.floor((bolt.x - r - D.originX) / dcs) - 1);
+        const ix1 = Math.min(DRONE_C - 1, Math.floor((bolt.x + r - D.originX) / dcs) + 1);
+        const iy0 = Math.max(0, Math.floor((bolt.y - r - D.originY) / dcs) - 1);
+        const iy1 = Math.min(DRONE_R - 1, Math.floor((bolt.y + r - D.originY) / dcs) + 1);
+        for (let iy = iy0; iy <= iy1; iy++) {
+          for (let ix = ix0; ix <= ix1; ix++) {
+            const id = D.grid[iy * DRONE_C + ix];
+            if (id < 0) continue;
+            if (hitTest(D.bricks[id])) return true;
+          }
+        }
+      }
+      return false;
+    }
     if (level().panels) {
       for (let i = 0; i < bricks.length; i++) {
         if (hitTest(bricks[i])) return true;
