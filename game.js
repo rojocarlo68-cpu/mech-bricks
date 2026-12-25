@@ -62,7 +62,25 @@
       animHatchU: 0.355, animHatchV: 0.312,
       paddleScale: 0.98, groundFrac: 0.80, dodge: false, mechScale: 0.7, irregularBricks: true,
     },
-    { id: 4, name: 'Nivel 4', mech: 'mech-level4.png', bg: 'bg-level4.jpg', paddleScale: 0.96, groundFrac: 0.84, dodge: true, fly: true, mechScale: 0.75, irregularBricks: true },
+    {
+      id: 4, name: 'Nivel 4', mech: 'mech-level4.png', bg: 'bg-level4.jpg',
+      spriteAnim: true,
+      animMode: 'flyer',
+      anchorMode: 'core',
+      animFrames: [
+        { src: 'mech-level4.png?v=112',        offsetX: 92, offsetY: 64 },
+        { src: 'mech-level4-bank-r.png?v=112', offsetX: 0,  offsetY: 0 },
+        { src: 'mech-level4-bank-l.png?v=112', offsetX: 0,  offsetY: 0 },
+        { src: 'mech-level4-aim.png?v=112',    offsetX: 0,  offsetY: 0 },
+      ],
+      animVirtW: 934, animVirtH: 1066,
+      animCols: 76, animRows: 90,
+      animSpeedMin: 46, animSpeedMax: 84, animSpeedFrac: 0.135,
+      animHoverAmp: 14, animHoverFreq: 1.55,
+      animHoldMin: 3.6, animHoldMax: 5.2, animHoldDur: 1.15,
+      animCoreRect: { u0: 0.40, u1: 0.60, v0: 0.18, v1: 0.48 },
+      paddleScale: 0.96, groundFrac: 0.84, dodge: true, fly: true, mechScale: 0.75, irregularBricks: true,
+    },
     { id: 5, name: 'Nivel 5', mech: 'mech-level5.png', bg: 'bg-level5.jpg', paddleScale: 0.921, groundFrac: 0.90, dodge: true, fly: true, mechScale: 0.92, irregularBricks: true, ballSpeed: 1.02 },
     { id: 6, name: 'Nivel 6', mech: 'mech-level6.png', bg: 'bg-level6.jpg', bgB: 'bg-level6b.jpg', bgC: 'bg-level6c.jpg', waves: 3, paddleScale: 0.8846, groundFrac: 0.88, dodge: true, jump: true, mechScale: 0.45, irregularBricks: true, ballSpeed: 1.0404, brickDamageMult: 1.2 },
     { id: 7, name: 'Nivel 7', mech: 'mech-level7-upper.png', mechLower: 'mech-level7-lower.png', bg: 'bg-level7.jpg', dualLayer: true, irregularBricks: true, mechScale: 1.24, paddleScale: 0.86, groundFrac: 0.88, dodge: true, ballSpeed: 1.05, brickDamageMult: 1.25 },
@@ -5079,6 +5097,7 @@
       rollDist: 0,
       rollPhase: 0,
       bombDropped: false,
+      hoverT: 0,
     };
 
     return {
@@ -5164,27 +5183,75 @@
     const vm = sa.vis[sa.active];
     const supported = new Uint8Array(n);
     const q = [];
-    const footCut = minIy + Math.floor((maxIy - minIy) * 0.80);
+    if (level().anchorMode === 'core') {
+      // Flying mech: structural anchor is the central cockpit/torso core band.
+      // Severing any rotor wing, arm cannon, or leg detaches all disconnected bricks!
+      const cr = level().animCoreRect || { u0: 0.40, u1: 0.60, v0: 0.18, v1: 0.48 };
+      const ci0 = Math.floor(cols * cr.u0);
+      const ci1 = Math.ceil(cols * cr.u1);
+      const cj0 = Math.floor(rows * cr.v0);
+      const cj1 = Math.ceil(rows * cr.v1);
+      for (let i = 0; i < n; i++) {
+        const br = bricks[i];
+        if (!vm[br.key] || !br.alive || br.falling || br.settled) continue;
+        if (br.ix >= ci0 && br.ix <= ci1 && br.iy >= cj0 && br.iy <= cj1) {
+          supported[i] = 1;
+          q.push(i);
+        }
+      }
+      // Fallback if core band was completely obliterated: anchor to largest live component
+      if (q.length === 0) {
+        const comp = new Int32Array(n);
+        comp.fill(-1);
+        let bestSize = 0, bestRoot = -1;
+        for (let i = 0; i < n; i++) {
+          const br = bricks[i];
+          if (comp[i] !== -1 || !vm[br.key] || !br.alive || br.falling || br.settled) continue;
+          const sub = [i];
+          comp[i] = i;
+          let sz = 0;
+          while (sub.length) {
+            const cur = sub.pop();
+            sz++;
+            forEachNeighborBrick(bricks[cur], (id) => {
+              if (comp[id] !== -1) return;
+              const nb = bricks[id];
+              if (!vm[nb.key] || !nb.alive || nb.falling || nb.settled) return;
+              comp[id] = i;
+              sub.push(id);
+            }, false);
+          }
+          if (sz > bestSize) { bestSize = sz; bestRoot = i; }
+        }
+        if (bestRoot >= 0) {
+          for (let i = 0; i < n; i++) {
+            if (comp[i] === bestRoot) { supported[i] = 1; q.push(i); }
+          }
+        }
+      }
+    } else {
+      const footCut = minIy + Math.floor((maxIy - minIy) * 0.80);
 
-    let footAlive = 0;
-    let footTotal = 0;
-    for (let i = 0; i < n; i++) {
-      const br = bricks[i];
-      if (!vm[br.key]) continue;
-      if (br.iy < footCut) continue;
-      footTotal++;
-      if (br.alive && !br.falling && !br.settled) footAlive++;
-    }
+      let footAlive = 0;
+      let footTotal = 0;
+      for (let i = 0; i < n; i++) {
+        const br = bricks[i];
+        if (!vm[br.key]) continue;
+        if (br.iy < footCut) continue;
+        footTotal++;
+        if (br.alive && !br.falling && !br.settled) footAlive++;
+      }
 
-    const useStrictFloor = footTotal > 0 && footAlive / footTotal < 0.12;
-    for (let i = 0; i < n; i++) {
-      const br = bricks[i];
-      if (!vm[br.key] || !br.alive || br.falling || br.settled) continue;
-      const onFloor = br.iy >= maxIy - 1 || br.baseY + br.h >= groundY - 2;
-      const inFeet = br.iy >= footCut;
-      if (useStrictFloor ? onFloor : (onFloor || inFeet)) {
-        supported[i] = 1;
-        q.push(i);
+      const useStrictFloor = footTotal > 0 && footAlive / footTotal < 0.12;
+      for (let i = 0; i < n; i++) {
+        const br = bricks[i];
+        if (!vm[br.key] || !br.alive || br.falling || br.settled) continue;
+        const onFloor = br.iy >= maxIy - 1 || br.baseY + br.h >= groundY - 2;
+        const inFeet = br.iy >= footCut;
+        if (useStrictFloor ? onFloor : (onFloor || inFeet)) {
+          supported[i] = 1;
+          q.push(i);
+        }
       }
     }
 
@@ -5294,6 +5361,77 @@
     const maxDX = Math.max(0, (W - pad) - rightEdge0);
 
     sa.t += dt;
+    if (level().animMode === 'flyer') {
+      const sMin = level().animSpeedMin || 46;
+      const sMax = level().animSpeedMax || 84;
+      const sFrac = level().animSpeedFrac || 0.135;
+      const targetSpeed = Math.max(sMin, Math.min(sMax, W * sFrac));
+      const hoverAmp = level().animHoverAmp || 14;
+      const hoverFreq = level().animHoverFreq || 1.55;
+
+      sa.hoverT = (sa.hoverT || 0) + dt;
+      // Keep vertical hover safely inside upper/mid playfield above paddle
+      const topEdge0 = originY + minIy * cellScreen;
+      const botEdge0 = originY + (maxIy + 1) * cellScreen;
+      const minDY = Math.min(0, 10 - topEdge0);
+      const safeBot = paddle ? (paddle.y - 46) : (H * 0.72);
+      const maxDY = Math.max(0, safeBot - botEdge0);
+      const clampDY = (v) => Math.max(minDY, Math.min(maxDY, v));
+
+      structureAngle = 0;
+
+      if (sa.state === 'patrol') {
+        const desiredV = sa.dir * targetSpeed;
+        sa.velX += (desiredV - sa.velX) * Math.min(1, dt * 3.8);
+        structureDX += sa.velX * dt;
+
+        if (structureDX <= minDX) {
+          structureDX = minDX;
+          sa.dir = 1;
+          sa.velX = Math.abs(sa.velX) * 0.15;
+        } else if (structureDX >= maxDX) {
+          structureDX = maxDX;
+          sa.dir = -1;
+          sa.velX = -Math.abs(sa.velX) * 0.15;
+        }
+
+        // Gentle sinusoidal aerial hover bobbing
+        const targetDY = clampDY(Math.sin(sa.hoverT * hoverFreq) * hoverAmp);
+        structureDY += (targetDY - structureDY) * Math.min(1, dt * 5.0);
+
+        // Banking frame selection: bank-r when strafing right, bank-l when left, neutral on turn/transition
+        const bankThresh = targetSpeed * 0.34;
+        if (sa.velX > bankThresh) saSetFrame(1);
+        else if (sa.velX < -bankThresh) saSetFrame(2);
+        else saSetFrame(0);
+
+        sa.nextSwingIn -= dt;
+        if (sa.nextSwingIn <= 0) {
+          sa.state = 'aim_hold';
+          sa.t = 0;
+          saSetFrame(3);
+        }
+      } else if (sa.state === 'aim_hold') {
+        // Poised front combat hover aim
+        sa.velX *= Math.max(0, 1 - dt * 6.5);
+        structureDX = Math.max(minDX, Math.min(maxDX, structureDX + sa.velX * dt));
+        const aimDY = clampDY(Math.sin(sa.hoverT * hoverFreq * 1.15) * (hoverAmp * 0.45) - 3);
+        structureDY += (aimDY - structureDY) * Math.min(1, dt * 5.5);
+
+        if (sa.t >= sa.swingDur) {
+          sa.state = 'patrol';
+          sa.t = 0;
+          const hMin = level().animHoldMin || 3.6;
+          const hMax = level().animHoldMax || 5.2;
+          sa.nextSwingIn = hMin + Math.random() * Math.max(0.4, hMax - hMin);
+          saSetFrame(0);
+        }
+      }
+
+      applyStructureOffset();
+      return;
+    }
+
     if (level().animMode === 'crawler') {
       const sMin = level().animSpeedMin || 34;
       const sMax = level().animSpeedMax || 66;
@@ -7774,6 +7912,24 @@
         const br = bricks[i];
         if (!br.alive || br.falling || br.settled || !vm[br.key]) continue;
         if (br.iy >= iyMin && br.iy <= iyMax) {
+          clearBrickGrid(br, i);
+          br.alive = false;
+          br.falling = false;
+          saSyncBrick(br);
+          killed++;
+        }
+      }
+      if (killed > 0) saRecomputeSupport();
+      return killed;
+    },
+    saDestroyRect(ixMin, ixMax, iyMin, iyMax) {
+      if (!sa) return 0;
+      const vm = sa.vis[sa.active];
+      let killed = 0;
+      for (let i = 0; i < bricks.length; i++) {
+        const br = bricks[i];
+        if (!br.alive || br.falling || br.settled || !vm[br.key]) continue;
+        if (br.ix >= ixMin && br.ix <= ixMax && br.iy >= iyMin && br.iy <= iyMax) {
           clearBrickGrid(br, i);
           br.alive = false;
           br.falling = false;
@@ -10407,6 +10563,7 @@
       else updateJumpAI(dt);
       return;
     }
+    if (level().spriteAnim) return;
     const canMove = level().dodge || level().fly;
     if (!canMove || !launched || gameOver || won || outro) {
       structureDVX *= 0.9;
