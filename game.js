@@ -796,10 +796,12 @@
   let bombArmedImg = null;
   let bombPlayerImg = null;
   let bombPlayerArmedImg = null;
+  let bombExplosionSheet = null;
   let bgImg = null;
   let bgT = 0;
   let bgDust = [];
   let bombs = [];
+  let bombExplosions = [];
   let paused = false;
   let backpack = []; // ids de SHOP
   let shieldCharges = 0;
@@ -3736,6 +3738,7 @@
     // Congelar pelea breve mientras disolvemos
     particles = [];
     bombs = [];
+    bombExplosions = [];
     playerBomb = null;
     l8Debris = [];
     l8Lasers = [];
@@ -3816,6 +3819,7 @@
     // Limpiar escombros/partículas de la cara ANTES del torso (evita freeze)
     particles = [];
     bombs = [];
+    bombExplosions = [];
     playerBomb = null;
     l8Debris = [];
     l8Lasers = [];
@@ -4110,6 +4114,7 @@
     l8TorsoStage = 'armor';
     particles = [];
     bombs = [];
+    bombExplosions = [];
     playerBomb = null;
     l8Debris = [];
     l8Lasers = [];
@@ -7656,6 +7661,7 @@
     window.__hudBrickDirty = true;
     particles = [];
     bombs = [];
+    bombExplosions = [];
     playerBomb = null;
     playerBombArmed = false;
     setBombButton(false);
@@ -8163,6 +8169,7 @@
     }
     particles = [];
     bombs = [];
+    bombExplosions = [];
     playerBomb = null;
     playerBombArmed = false;
     setBombButton(false);
@@ -8312,50 +8319,195 @@
   }
 
 
-  /** Explosión espectacular de bomba de tienda: fuego, humo, chispas, escombros. */
+  /** AAA 8-frame bomb explosion VFX: blue gas ignition -> gasoline fireball -> dense black smoke -> fade. */
+  function spawnBombExplosionFx(x, y, radius) {
+    const R = (typeof radius === 'number' && radius > 0) ? radius : EXPLODE_R;
+    bombExplosions.push({
+      x,
+      y,
+      r: R,
+      t: 0,
+      dur: 1.28,
+      rot: Math.random() * Math.PI * 2,
+      rotVel: (Math.random() - 0.5) * 0.24,
+      flipX: Math.random() < 0.5 ? 1 : -1,
+    });
+    if (bombExplosions.length > 18) bombExplosions.shift();
+  }
+
+  function updateBombExplosions(dt) {
+    for (let i = bombExplosions.length - 1; i >= 0; i--) {
+      const fx = bombExplosions[i];
+      fx.t += dt;
+      if (fx.t >= fx.dur) {
+        bombExplosions.splice(i, 1);
+      }
+    }
+  }
+
+  function drawBombExplosions() {
+    if (!bombExplosions.length) return;
+    const sheet = bombExplosionSheet;
+    const CELL = 256;
+    // Keyframe timestamps (seconds) for frames 0..7 + fade end
+    const KF = [0.00, 0.12, 0.23, 0.37, 0.56, 0.74, 0.92, 1.10, 1.28];
+
+    const drawCell = (frameIdx, size, alpha, additiveBoost, cx, cy, rot, flipX) => {
+      if (!sheet || alpha <= 0.005) return;
+      const sx = frameIdx * CELL;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(rot);
+      if (flipX < 0) ctx.scale(-1, 1);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      ctx.drawImage(sheet, sx, 0, CELL, CELL, -size * 0.5, -size * 0.5, size, size);
+      if (additiveBoost > 0.005) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha * additiveBoost));
+        ctx.drawImage(sheet, sx, 0, CELL, CELL, -size * 0.5, -size * 0.5, size, size);
+      }
+      ctx.restore();
+    };
+
+    for (let i = 0; i < bombExplosions.length; i++) {
+      const fx = bombExplosions[i];
+      const t = fx.t;
+      if (t < 0 || t >= fx.dur) continue;
+
+      const u = t / fx.dur;
+      // Gentle upward buoyancy drift during smoke phases
+      const smokeU = Math.max(0, (t - 0.45) / (fx.dur - 0.45));
+      const cy = fx.y - smokeU * smokeU * Math.min(26, fx.r * 0.28);
+      const rot = fx.rot + t * fx.rotVel;
+
+      // Dynamic diameter scaled cleanly to blast radius R:
+      // Phase 1 (0..0.22s): snappy tight blue gas flash -> surging outward
+      // Phase 2 (0.22..0.56s): roaring fuel fireball filling full blast radius (~2.32*R diameter)
+      // Phase 3 (0.56..1.28s): dense volumetric black smoke gently expanding (~2.50..2.86*R)
+      let diam;
+      if (t < 0.22) {
+        const p = t / 0.22;
+        const ease = 1 - Math.pow(1 - p, 2.2);
+        diam = fx.r * (1.35 + 0.75 * ease);
+      } else if (t < 0.56) {
+        const p = (t - 0.22) / 0.34;
+        const ease = 1 - Math.pow(1 - p, 1.8);
+        diam = fx.r * (2.10 + 0.32 * ease);
+      } else {
+        const p = (t - 0.56) / (fx.dur - 0.56);
+        diam = fx.r * (2.42 + 0.46 * p);
+      }
+
+      // Brief crisp cyan-blue gas ignition shockwave ring & core glow (Phase 1)
+      if (t < 0.20) {
+        const p = t / 0.20;
+        const ringA = (1 - p) * (1 - p) * 0.85;
+        const ringR = fx.r * (0.30 + p * 0.92);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const g = ctx.createRadialGradient(fx.x, fx.y, 0, fx.x, fx.y, ringR * 0.95);
+        g.addColorStop(0, `rgba(210, 248, 255, ${(ringA * 0.75).toFixed(3)})`);
+        g.addColorStop(0.45, `rgba(40, 185, 255, ${(ringA * 0.42).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(0, 110, 255, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, ringR * 0.95, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(130, 235, 255, ${(ringA * 0.72).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.5, (1 - p) * 4.5);
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Warm fuel-fireball radial flash accent during Phase 2 peak
+      if (t >= 0.18 && t < 0.58) {
+        const p = (t - 0.18) / 0.40;
+        const bell = Math.sin(p * Math.PI);
+        const glowR = fx.r * (0.95 + 0.30 * p);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const fg = ctx.createRadialGradient(fx.x, cy, 0, fx.x, cy, glowR);
+        fg.addColorStop(0, `rgba(255, 225, 130, ${(bell * 0.28).toFixed(3)})`);
+        fg.addColorStop(0.55, `rgba(255, 120, 25, ${(bell * 0.18).toFixed(3)})`);
+        fg.addColorStop(1, 'rgba(255, 60, 0, 0)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(fx.x, cy, glowR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      if (!sheet) continue;
+
+      // Determine current frame segment & smooth crossfade weights
+      let seg = 0;
+      for (let k = 0; k < 8; k++) {
+        if (t >= KF[k]) seg = k;
+      }
+      const segStart = KF[seg];
+      const segEnd = KF[seg + 1];
+      const frac = Math.max(0, Math.min(1, (t - segStart) / Math.max(0.001, segEnd - segStart)));
+      // Smoothstep for silky crossfades
+      const blend = frac * frac * (3 - 2 * frac);
+
+      // Additive glow boost: strong on electric blue gas (F0-F1), medium on fuel fire (F2-F3), 0 on dense black smoke (F4-F7)
+      const glowFor = (idx) => (idx <= 1 ? 0.65 : (idx <= 3 ? 0.35 : 0));
+
+      if (seg < 7) {
+        const next = seg + 1;
+        // During Fire->Smoke transition (seg 3 -> 4), let dense black smoke cleanly overtake the fireball
+        const aCur = (seg === 3) ? (1 - blend * 0.92) : (1 - blend * 0.85);
+        const aNext = blend;
+        drawCell(seg, diam, aCur, glowFor(seg), fx.x, cy, rot, fx.flipX);
+        if (aNext > 0.01) {
+          drawCell(next, diam * (1 + blend * 0.03), aNext, glowFor(next), fx.x, cy, rot, fx.flipX);
+        }
+      } else {
+        // Final frame 7: wispy smoke dissipating cleanly to alpha = 0
+        const fadeOut = 1 - blend;
+        drawCell(7, diam, fadeOut * 0.92, 0, fx.x, cy, rot, fx.flipX);
+      }
+    }
+  }
+
+  /** Explosión espectacular de bomba de tienda: chispas y brasas que complementan el spritesheet AAA. */
   function spawnShopBombBlast(x, y) {
     // L8 manos/cabeza/armadura: FX mínimo (la bomba full congela el teléfono)
     if (isL8ArmorRest() || (level().queenBoss && (l8Phase === 'hands' || l8Phase === 'head'))) {
       bumpCam(2.2);
-      spawnDust(x, y, 'rgb(255,160,60)', 14, { spread: 1.6, up: 2.0, jitter: 10 });
-      spawnDust(x, y, 'rgb(70,65,60)', 10, { spread: 1.4, up: 1.6, jitter: 12 });
+      spawnMetalSparks(x, y);
       if (particles.length > 260) particles.splice(0, particles.length - 260);
       return;
     }
-    bumpCam(12);
-    // Núcleo de fuego
-    spawnDust(x, y, 'rgb(255,220,80)', 48, { spread: 2.8, up: 3.8, big: true, long: true, jitter: 18, hemisphere: true });
-    spawnDust(x, y, 'rgb(255,120,30)', 56, { spread: 3.2, up: 4.2, big: true, long: true, jitter: 22 });
-    spawnDust(x, y, 'rgb(255,60,20)', 36, { spread: 2.6, up: 2.8, big: true, long: true, jitter: 16 });
-    // Humo negro/gris
-    spawnDust(x, y - 6, 'rgb(40,40,45)', 50, { spread: 3.4, up: 3.0, big: true, long: true, jitter: 28, hemisphere: true });
-    spawnDust(x, y - 10, 'rgb(90,85,80)', 40, { spread: 2.8, up: 3.6, big: true, long: true, jitter: 24, hemisphere: true });
-    spawnDust(x, y + 4, 'rgb(60,55,50)', 28, { ground: true, hemisphere: true, spread: 3.0, up: 2.2, big: true, long: true, jitter: 30 });
-    // Chispas metálicas en ráfagas
+    bumpCam(11);
+    // Chispas metálicas en ráfagas (complementan la explosión de spritesheet sin taparla)
     for (let i = 0; i < 4; i++) {
       spawnMetalSparks(x + (Math.random() - 0.5) * 28, y + (Math.random() - 0.5) * 18);
     }
-    // Embers / brasas
-    for (let i = 0; i < 28; i++) {
+    // Embers / brasas rápidas
+    for (let i = 0; i < 24; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const sp = 2.5 + Math.random() * 7;
+      const sp = 3.0 + Math.random() * 7.5;
       particles.push({
         x: x + (Math.random() - 0.5) * 12,
         y: y + (Math.random() - 0.5) * 8,
         vx: Math.cos(ang) * sp,
         vy: Math.sin(ang) * sp - (2 + Math.random() * 4),
-        life: 0.45 + Math.random() * 0.7,
-        maxLife: 0.7 + Math.random() * 0.7,
-        size: 1.4 + Math.random() * 3.2,
+        life: 0.45 + Math.random() * 0.65,
+        maxLife: 0.7 + Math.random() * 0.65,
+        size: 1.4 + Math.random() * 2.8,
         r: 255,
-        g: 120 + ((Math.random() * 100) | 0),
-        b: 20 + ((Math.random() * 40) | 0),
+        g: 135 + ((Math.random() * 100) | 0),
+        b: 25 + ((Math.random() * 45) | 0),
         spin: (Math.random() - 0.5) * 1.2,
         metal: true,
       });
     }
     // Flash breve
-    hurtFlash = Math.max(hurtFlash, 0.18);
+    hurtFlash = Math.max(hurtFlash, 0.14);
     if (particles.length > 1100) particles.splice(0, particles.length - 1100);
   }
 
@@ -8407,10 +8559,9 @@
   /** Bomba L8 manos/cabeza: FX liviano + despawn instantáneo en radio (sin fling ni blast shop). */
   function detonateL8BossBombLight(x, y, R) {
     bumpCam(Math.min(3, 2.4));
-    spawnDust(x, y, 'rgb(255,160,60)', 8, { spread: 1.2, up: 1.4, jitter: 8 });
-    spawnDust(x, y, 'rgb(90,85,80)', 6, { spread: 1.1, up: 1.2, jitter: 9 });
-    spawnDust(x, y - 4, 'rgb(200,190,170)', 5, { spread: 1.0, up: 1.0, jitter: 7 });
     const rad = (typeof R === 'number' && R > 0) ? R : ((typeof EXPLODE_R === 'number' ? EXPLODE_R : 40) * 2.05);
+    spawnBombExplosionFx(x, y, rad);
+    spawnMetalSparks(x, y);
     const r2 = rad * rad;
     let hit = 0;
     const killInRadius = () => {
@@ -8458,8 +8609,9 @@
   /** Bomba L8 torso: soltar refs al instante → cinemática (0 simulación). */
   function detonateArmorBombFast(x, y, R) {
     bumpCam(1.6);
-    spawnDust(x, y, 'rgb(255,160,60)', 6, { spread: 1.1, up: 1.2, jitter: 7 });
-    spawnDust(x, y, 'rgb(90,85,80)', 4, { spread: 1.0, up: 1.1, jitter: 8 });
+    const rad = (typeof R === 'number' && R > 0) ? R : EXPLODE_R * 2.05;
+    spawnBombExplosionFx(x, y, rad);
+    spawnMetalSparks(x, y);
     const n = structureCount || (bricks && bricks.length) || 0;
     score += Math.min(400, n);
     // Drop refs immediately (GC later) — no loops over 7000
@@ -8491,6 +8643,7 @@
     if (l8Finale) return;
     particles = [];
     bombs = [];
+    bombExplosions = [];
     playerBomb = null;
     l8Debris = [];
     l8ExtraDust = [];
@@ -9452,15 +9605,15 @@
     const R = radius != null ? radius : EXPLODE_R;
     const pts = ptsPerBrick != null ? ptsPerBrick : 1;
     const r2 = R * R;
+    spawnBombExplosionFx(x, y, R);
     if (armor) {
-      spawnDust(x, y, 'rgb(255,140,50)', 14);
-      spawnDust(x, y, 'rgb(80,80,80)', 10);
+      spawnMetalSparks(x, y);
     } else {
-      spawnDust(x, y, 'rgb(255,120,40)', big ? 64 : 40);
-      spawnDust(x, y, 'rgb(80,80,80)', big ? 44 : 24);
+      spawnMetalSparks(x, y);
       if (big) {
-        spawnDust(x, y, 'rgb(255,200,60)', 30, { spread: 2.4, up: 3.2, big: true, long: true, jitter: 14 });
-        spawnMetalSparks(x, y);
+        spawnDust(x, y, 'rgb(255,190,70)', 12, { spread: 2.6, up: 3.2, jitter: 14 });
+      } else {
+        spawnDust(x, y, 'rgb(255,160,60)', 8, { spread: 1.8, up: 2.2, jitter: 10 });
       }
     }
     if (structures.length) {
@@ -9784,7 +9937,12 @@
       if (!b.alive) { bombs.splice(i, 1); continue; }
 
       if (b.y - b.r > H + 6) {
-        if (!b.reflected) loseQuarterLife();
+        if (!b.reflected) {
+          spawnBombExplosionFx(b.x, Math.min(H - 18, (groundY || H) - 10), EXPLODE_R * 0.85);
+          spawnMetalSparks(b.x, Math.min(H - 18, (groundY || H) - 10));
+          bumpCam(4.2);
+          loseQuarterLife();
+        }
         bombs.splice(i, 1);
       }
     }
@@ -10400,6 +10558,7 @@
       updateBg(dt * 0.3);
       return;
     }
+    updateBombExplosions(dt);
     if (level().queenBoss && (l8Intro || l8Phase === 'intro')) {
       updateBg(dt);
       updateL8Intro(dt);
@@ -11211,7 +11370,6 @@
         spawnShopBombBlast(bx, by);
         flingBricksFromBlast(bx, by, R);
         explodeAt(bx, by, R, 1);
-        spawnShopBombBlast(bx, by - 8);
         bumpCam(6);
       }
       b.alive = false;
@@ -11596,6 +11754,7 @@
     if (level().queenBoss) drawL8Debris();
     if (level().queenBoss) drawL8EyeLasers();
     drawBombs();
+    drawBombExplosions();
     drawLaserBeams();
     drawPaddle();
     drawBallAirTrail();
@@ -11846,6 +12005,7 @@
     l6CamFX = null;
     particles = [];
     bombs = [];
+    bombExplosions = [];
     playerBomb = null;
     try { closeAllMenus(); } catch (_) {}
     try { setPauseBtn(false); setShopBtn(false); setPackBtn(false); setResetBtn(false); } catch (_) {}
@@ -11982,6 +12142,12 @@
       load('bomb-armed.png', (i) => { bombArmedImg = i; }),
       load('bomb-player.png', (i) => { bombPlayerImg = i; }),
       load('bomb-player-armed.png', (i) => { bombPlayerArmedImg = i; }),
+      new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => { bombExplosionSheet = img; resolve(); };
+        img.onerror = () => { console.warn('bomb-explosion-sheet.png missing'); resolve(); };
+        img.src = 'bomb-explosion-sheet.png?v=1';
+      }),
     ]);
   }
 
@@ -12079,6 +12245,7 @@
     l6CamFX = null;
     particles = [];
     bombs = [];
+    bombExplosions = [];
     playerBomb = null;
     playerBombArmed = false;
     try { setBombButton(false); } catch (_) {}
