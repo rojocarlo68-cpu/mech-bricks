@@ -6216,6 +6216,8 @@
     tick(dt, n) { for (let i = 0; i < (n || 1); i++) update(dt); },
     placeBall(x, y, vx, vy) { launched = true; ball.x = x; ball.y = y; ball.vx = vx; ball.vy = vy; hint.classList.remove('show'); },
     ball() { return ball ? { x: ball.x, y: ball.y, vx: ball.vx, vy: ball.vy, r: ball.r } : null; },
+    ballDepthScale(y) { return get3DBallDepthScale({ y: y != null ? y : ball.y, r: ball.r }); },
+    paddle() { return paddle ? { x: paddle.x, y: paddle.y, w: paddle.w, h: paddle.h } : null; },
     info() { return { launched, won, gameOver, outro, score, lives, structureCount, particles: particles.length, falling: countFalling(), pitch: cellScreen, originX, originY }; },
     W() { return W; }, H() { return H; },
     explode(x, y, R) { explodeAt(x, y, R != null ? R : EXPLODE_R * 2.05, 1); },
@@ -9268,6 +9270,7 @@
         life: maxLife,
         maxLife,
         r: ball.r * (0.55 + Math.random() * 0.4),
+        ds: get3DBallDepthScale(ball),
       });
       if (ballAirTrail.length > 48) ballAirTrail.splice(0, ballAirTrail.length - 48);
     }
@@ -9278,38 +9281,62 @@
     ctx.save();
     for (const p of ballAirTrail) {
       const a = Math.max(0, p.life / p.maxLife);
+      const pr = p.r * (p.ds != null ? p.ds : 1);
       ctx.beginPath();
-      ctx.ellipse(p.x, p.y, p.r * 1.55, p.r * 0.75, 0, 0, Math.PI * 2);
+      ctx.ellipse(p.x, p.y, pr * 1.55, pr * 0.75, 0, 0, Math.PI * 2);
       ctx.fillStyle = `rgba(180, 235, 255, ${0.22 * a})`;
       ctx.fill();
       ctx.beginPath();
-      ctx.ellipse(p.x, p.y, p.r * 0.85, p.r * 0.4, 0, 0, Math.PI * 2);
+      ctx.ellipse(p.x, p.y, pr * 0.85, pr * 0.4, 0, 0, Math.PI * 2);
       ctx.fillStyle = `rgba(255, 255, 255, ${0.28 * a})`;
       ctx.fill();
     }
     ctx.restore();
   }
 
+  // ── L9/L10: bola con profundidad 3D (solo visual) ──
+  // La bola se ve a tamaño normal junto a la pala y se encoge conforme sube hacia
+  // el enemigo; cuánto se encoge depende de qué tan lejos esté el enemigo.
+  // Nunca supera 1.0x. Las colisiones siguen usando ball.r normal.
+  const BALL3D_MIN_FAR = 0.32;
+  function get3DBallDepthScale(b) {
+    if (!b || !level().warden || !wd || !paddle) return 1;
+    const sFar = level().boiler ? BOILER_S_FAR : WD_S_FAR;
+    const hidden = !wd.visible || wd.state === 'away' || wd.state === 'dying';
+    let enemyNear = 0;
+    if (!hidden) enemyNear = Math.max(0, Math.min(1, (wd.s - sFar) / Math.max(1e-6, 1 - sFar)));
+    const enemyBallScale = BALL3D_MIN_FAR + (1 - BALL3D_MIN_FAR) * enemyNear;
+    // Referencia cercana = bola en reposo sobre la pala (incluye la holgura), así en reposo mide 1.0x
+    const paddleY = paddle.y - (b.r || 0) - ballRestGap();
+    let targetY;
+    if (!hidden && wd.mechH > 1) targetY = wd.baseY - wd.mechH * 0.5;
+    else targetY = wd.horizonY != null ? wd.horizonY : wardenHorizonY();
+    const upT = Math.max(0, Math.min(1, (paddleY - b.y) / Math.max(1, paddleY - targetY)));
+    const scale = 1 - (1 - enemyBallScale) * upT;
+    return Math.max(BALL3D_MIN_FAR, Math.min(1, scale));
+  }
+
   function drawBall() {
     const skinImg = activeBallSkinImg();
     if (activeBallSkin && skinImg) {
-      const s = ball.r * 2;
+      const s = ball.r * 2 * get3DBallDepthScale(ball);
       ctx.save();
       ctx.shadowColor = 'rgba(0,0,0,0.45)';
-      ctx.shadowBlur = 8;
+      ctx.shadowBlur = 8 * get3DBallDepthScale(ball);
       ctx.drawImage(skinImg, ball.x - s / 2, ball.y - s / 2, s, s);
       ctx.restore();
       return;
     }
+    const br3 = ball.r * get3DBallDepthScale(ball);
     const g = ctx.createRadialGradient(
-      ball.x - ball.r * 0.35, ball.y - ball.r * 0.4, ball.r * 0.12,
-      ball.x, ball.y, ball.r
+      ball.x - br3 * 0.35, ball.y - br3 * 0.4, br3 * 0.12,
+      ball.x, ball.y, br3
     );
     g.addColorStop(0, '#f5f7f9');
     g.addColorStop(0.4, '#a0a8b2');
     g.addColorStop(1, '#2f343c');
     ctx.beginPath();
-    ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+    ctx.arc(ball.x, ball.y, br3, 0, Math.PI * 2);
     ctx.fillStyle = g;
     ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,0.4)';
