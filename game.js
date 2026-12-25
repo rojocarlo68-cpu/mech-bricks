@@ -22,6 +22,22 @@
         { src: 'mech-level1-swing.png?v=108',  offsetX: 0 },
       ],
       animVirtW: 980, animVirtH: 1168,
+      // Bola de hierro colgante: solo la sostiene la cadena (no los pies ni el roce con la pierna).
+      // spans por frame: [iy, ix0, ix1]; tether = eslabones de la cadena que unen la bola al brazo.
+      animPayload: {
+        spans: [
+          [[45,58,61],[46,57,61],[47,55,61],[48,53,62],[49,51,62],[50,50,63],[51,50,63],[52,49,64],[53,48,65],[54,48,65],[55,48,65],[56,48,65],[57,48,65],[58,48,65],[59,48,65],[60,48,65],[61,49,64],[62,49,64],[63,50,63],[64,51,62],[65,53,60],[66,56,57]],
+          [[37,63,69],[38,61,69],[39,59,70],[40,58,70],[41,57,71],[42,56,71],[43,56,72],[44,55,72],[45,55,73],[46,55,73],[47,54,73],[48,54,73],[49,54,73],[50,55,73],[51,55,72],[52,55,72],[53,56,71],[54,57,70],[55,58,69],[56,59,68],[57,62,66]],
+          [[45,59,62],[46,57,62],[47,55,63],[48,53,64],[49,52,64],[50,51,65],[51,51,65],[52,50,66],[53,50,66],[54,49,67],[55,49,67],[56,49,67],[57,49,67],[58,49,67],[59,50,66],[60,51,66],[61,51,65],[62,52,65],[63,53,64],[64,53,62],[65,56,60]],
+          [[2,55,58],[3,53,60],[4,52,61],[5,51,62],[6,50,63],[7,50,63],[8,49,64],[9,49,64],[10,49,64],[11,49,64],[12,49,63],[13,50,63],[14,50,62],[15,51,62],[16,52,62],[17,54,63]],
+        ],
+        tether: [
+          [[44,59],[44,60],[44,61]],
+          [[36,66],[36,67],[36,68]],
+          [[44,59],[44,60],[44,61],[44,62]],
+          [[18,61],[18,62],[18,63]],
+        ],
+      },
       mechScale: 0.88,
       paddleScale: 1.0, groundFrac: 0.93, dodge: false,
     },
@@ -5365,6 +5381,48 @@
     }
   }
 
+
+  function saPayloadMasks() {
+    const cfg = level().animPayload;
+    if (!cfg || !sa || sa.dual) return null;
+    if (sa.payloadMasks) return sa.payloadMasks;
+    const C = cols;
+    const masks = cfg.spans.map((spans) => {
+      const m = new Uint8Array(C * rows);
+      for (const [iy, ix0, ix1] of spans) {
+        for (let ix = ix0; ix <= ix1; ix++) m[iy * C + ix] = 1;
+      }
+      return m;
+    });
+    const tether = cfg.tether.map((cells) => {
+      const m = new Uint8Array(C * rows);
+      for (const [iy, ix] of cells) m[iy * C + ix] = 1;
+      return m;
+    });
+    // Una celda de la bola puede coincidir con el cuerpo/pierna en otro frame:
+    // esas celdas no se matan globalmente; solo se ocultan en los frames donde son bola.
+    const bodyAnywhere = new Uint8Array(C * rows);
+    for (let f = 0; f < sa.vis.length; f++) {
+      const vm = sa.vis[f];
+      const pm = masks[f];
+      if (!pm) continue;
+      for (let k = 0; k < vm.length; k++) {
+        if (vm[k] && !pm[k]) bodyAnywhere[k] = 1;
+      }
+    }
+    sa.payloadMasks = { masks, tether, bodyAnywhere };
+    sa.payloadDropped = false;
+    return sa.payloadMasks;
+  }
+
+  function saHidePayloadCell(f, br) {
+    const vm = sa.vis[f];
+    if (!vm || !vm[br.key]) return;
+    vm[br.key] = 0;
+    const lc = sa.layers[f].getContext('2d');
+    lc.clearRect(br.baseX - 0.5, br.baseY - 0.5, br.w + 1.0, br.h + 1.0);
+  }
+
   /** Soporte estructural / colapso en torre para mech animado por spritesheet:
    *  BFS 8-vecinos desde los pies apoyados en el suelo en el frame activo.
    *  Cualquier bloque superior desconectado se desprende, cae con gravedad
@@ -5481,6 +5539,9 @@
     const vm = sa.vis[sa.active];
     const supported = new Uint8Array(n);
     const q = [];
+    const payloadInfo = saPayloadMasks();
+    const payloadMask = payloadInfo ? payloadInfo.masks[sa.active] : null;
+    const tetherMask = payloadInfo ? payloadInfo.tether[sa.active] : null;
     if (level().anchorMode === 'core') {
       // Flying mech: structural anchor is the central cockpit/torso core band.
       // Severing any rotor wing, arm cannon, or leg detaches all disconnected bricks!
@@ -5536,6 +5597,7 @@
         const br = bricks[i];
         if (!vm[br.key]) continue;
         if (br.iy < footCut) continue;
+        if (payloadMask && payloadMask[br.key]) continue;
         footTotal++;
         if (br.alive && !br.falling && !br.settled) footAlive++;
       }
@@ -5546,6 +5608,8 @@
         if (!vm[br.key] || !br.alive || br.falling || br.settled) continue;
         const onFloor = br.iy >= maxIy - 1 || br.baseY + br.h >= groundY - 2;
         const inFeet = br.iy >= footCut;
+        // La bola colgante puede llegar a la franja de pies: no es cimiento.
+        if (payloadMask && payloadMask[br.key]) continue;
         if (useStrictFloor ? onFloor : (onFloor || inFeet)) {
           supported[i] = 1;
           q.push(i);
@@ -5555,10 +5619,17 @@
 
     while (q.length) {
       const cur = q.pop();
+      const curPayload = !!(payloadMask && payloadMask[bricks[cur].key]);
       forEachNeighborBrick(bricks[cur], (id) => {
         if (supported[id]) return;
         const nb = bricks[id];
         if (!vm[nb.key] || !nb.alive || nb.falling || nb.settled) return;
+        if (payloadMask) {
+          const nbPayload = !!payloadMask[nb.key];
+          // La bola solo recibe soporte por la cadena, nunca por rozar la pierna.
+          if (nbPayload && !curPayload && !tetherMask[bricks[cur].key]) return;
+          if (curPayload && !nbPayload) return;
+        }
         supported[id] = 1;
         q.push(id);
       }, false);
@@ -5569,12 +5640,61 @@
       const br = bricks[i];
       if (!vm[br.key] || !br.alive || br.falling || br.settled) continue;
       if (supported[i]) continue;
+      // Celda de bola que en otro frame es pierna/cuerpo: no cae globalmente.
+      if (payloadMask && payloadMask[br.key] && payloadInfo.bodyAnywhere[br.key]) {
+        clearBrickGrid(br, i);
+        saHidePayloadCell(sa.active, br);
+        detached++;
+        continue;
+      }
       clearBrickGrid(br, i);
       br.falling = true;
       br.vx = (Math.random() - 0.5) * 0.65;
       br.vy = 0.18 + Math.random() * 0.4;
       saSyncBrick(br);
       detached++;
+    }
+
+    if (payloadInfo && payloadMask && !sa.payloadDropped) {
+      let livePayload = 0;
+      let supportedPayload = 0;
+      for (let i = 0; i < n; i++) {
+        const br = bricks[i];
+        if (!payloadMask[br.key] || !vm[br.key] || !br.alive || br.falling || br.settled) continue;
+        livePayload++;
+        if (supported[i]) supportedPayload++;
+      }
+      // Cadena cortada (la bola viva ya no llega al brazo) o bola destruida por completo.
+      if (supportedPayload === 0 && (livePayload > 0 || sa.damaged)) {
+        sa.payloadDropped = true;
+        const byKey = new Map();
+        for (let i = 0; i < n; i++) byKey.set(bricks[i].key, bricks[i]);
+        for (let f = 0; f < payloadInfo.masks.length; f++) {
+          const pm = payloadInfo.masks[f];
+          for (let k = 0; k < pm.length; k++) {
+            if (!pm[k]) continue;
+            const br = byKey.get(k);
+            if (!br) continue;
+            if (payloadInfo.bodyAnywhere[k]) {
+              saHidePayloadCell(f, br);
+              continue;
+            }
+            if (!br.alive || br.falling || br.settled) continue;
+            clearBrickGrid(br, bricks.indexOf(br));
+            if (f === sa.active && vm[k]) {
+              br.falling = true;
+              br.vx = (Math.random() - 0.5) * 0.65;
+              br.vy = 0.18 + Math.random() * 0.4;
+            } else {
+              br.alive = false;
+              br.falling = false;
+            }
+            saSyncBrick(br);
+            detached++;
+          }
+        }
+        saRebuildGrid();
+      }
     }
 
     let activeLive = 0;
