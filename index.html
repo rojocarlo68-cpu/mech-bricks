@@ -67,6 +67,67 @@
       display: flex; flex-direction: row; gap: 10px; width: 100%;
     }
     .menu-btns-row .img-btn { flex: 1 1 0; min-width: 0; }
+    #btnSave {
+      transition: transform 0.14s ease, border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+    }
+    #btnSave.saving-pop {
+      animation: saveBtnPop 0.38s cubic-bezier(.2, 1.3, .3, 1);
+    }
+    #btnSave.saved {
+      border-color: rgba(90, 235, 140, 0.92) !important;
+      background: rgba(18, 56, 32, 0.68) !important;
+      box-shadow: 0 0 16px rgba(70, 230, 130, 0.45), inset 0 0 8px rgba(90, 235, 140, 0.22);
+    }
+    #btnSave.saved .btn-label {
+      color: #98ffb8 !important;
+    }
+    @keyframes saveBtnPop {
+      0%   { transform: scale(1); }
+      30%  { transform: scale(0.90); }
+      65%  { transform: scale(1.07); }
+      100% { transform: scale(1); }
+    }
+    #saveToast {
+      position: absolute;
+      left: 50%;
+      top: 14%;
+      transform: translate(-50%, -10px) scale(0.96);
+      z-index: 100;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease, transform 0.22s cubic-bezier(.2,.8,.2,1);
+      background: rgba(12, 28, 18, 0.96);
+      border: 1.5px solid rgba(90, 235, 140, 0.88);
+      border-radius: 12px;
+      padding: 10px 18px;
+      text-align: center;
+      color: #dcffe6;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.68), 0 0 18px rgba(70, 225, 130, 0.35);
+      max-width: min(90%, 380px);
+      white-space: normal;
+    }
+    #saveToast.show {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+    }
+    #saveToast.error {
+      background: rgba(40, 14, 14, 0.96);
+      border-color: rgba(255, 105, 95, 0.9);
+      color: #ffe0dd;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.68), 0 0 18px rgba(255, 80, 70, 0.35);
+    }
+    #saveToast strong {
+      display: block;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      margin-bottom: 2px;
+    }
+    #saveToast span {
+      display: block;
+      font-size: 12px;
+      opacity: 0.88;
+    }
 
     #stage {
       flex: 1 1 auto;
@@ -764,6 +825,7 @@
       </button>
       <div id="loading">Armando el campo…</div>
       <div id="hint"><strong>Desliza la paleta en todas direcciones</strong><span>Toca para lanzar la bola</span></div>
+      <div id="saveToast" role="status" aria-live="polite"></div>
       <canvas id="c"></canvas>
 
       <div id="pauseOverlay" class="overlay" aria-hidden="true">
@@ -890,7 +952,7 @@
       <div id="estateTray" aria-label="Catalogo de terreno"></div>
     </div>
   </div>
-  <script src="game.js?v=102"></script>
+  <script src="game.js?v=103"></script>
   <script src="estate.js?v=2"></script>
 </body>
 </html>

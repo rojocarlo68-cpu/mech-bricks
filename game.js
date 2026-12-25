@@ -68,6 +68,7 @@
   // ?level=8&phase=torso — saltar a fase de torso (sin manos/cabeza)
   let l8BootSkipToHead = false;
   let l8BootSkipToTorso = false;
+  let l8BootSkipForSave = false;
   let bootMoney = null; // ?money=30000 o ?m=30000
   (function bootLevelFromUrl() {
     try {
@@ -1716,7 +1717,7 @@
       if (br.alive && !br.falling && !br.settled) localCount++;
     }
     // Colapso masivo: ≤50% de la estructura inicial → todo cae (por estructura / capa)
-    const collapseLayer = (layerName, startCount) => {
+    const collapseLayer = (layerName, startCount, threshold) => {
       if (!(startCount > 0)) return;
       let live = 0;
       for (let i = 0; i < n; i++) {
@@ -1724,7 +1725,8 @@
         if (layerName && br.layer !== layerName) continue;
         if (br.alive && !br.falling && !br.settled) live++;
       }
-      if (live <= 0 || live > startCount * 0.50) return;
+      const thresh = threshold != null ? threshold : 0.50;
+      if (live <= 0 || live > startCount * thresh) return;
       const l8HeadPopC = level().queenBoss && (l8Phase === 'head' || (l8Phase === 'torso' && l8TorsoStage === 'armor'));
       for (let i = 0; i < n; i++) {
         const br = bricks[i];
@@ -1751,8 +1753,10 @@
       collapseLayer('upper', ds.upper || 0);
     } else if (localCount > 0 && structureStartCount > 0 && !(level().queenBoss && l8Phase === 'hands')) {
       // L8 manos: sin colapso 50% por mano; se usa el 35% combinado (l8HandsCheckAuto)
-      const collapseAt = isL8ArmorRest() ? 0.256 : 0.50; // resto: -20%×3 dureza
-      if (localCount <= structureStartCount * collapseAt) collapseLayer(null, structureStartCount);
+      // L8 cabeza: colapsa al ≤60% restante (40% destruido) en vez de 50% para bajar dureza
+      const isL8HeadPhase = !!(level().queenBoss && l8Phase === 'head');
+      const collapseAt = isL8ArmorRest() ? 0.256 : (isL8HeadPhase ? 0.60 : 0.50);
+      if (localCount <= structureStartCount * collapseAt) collapseLayer(null, structureStartCount, collapseAt);
     }
     localCount = 0;
     for (let i = 0; i < n; i++) {
@@ -2213,7 +2217,7 @@
     }
   }
 
-  function fillBricksFromImage(fit, ox, oy) {
+  function fillBricksFromImage(fit, ox, oy, rngSeed) {
     const localBricks = [];
     let localGrid;
     let localCols, localRows, localCell, localCellScreen, localBrickPx;
@@ -2278,7 +2282,7 @@
       }
     }
     groundY += 0.5;
-    if (level().irregularBricks) mergeIrregularBricks();
+    if (level().irregularBricks) mergeIrregularBricks(undefined, rngSeed);
 
     brickLayer = document.createElement('canvas');
     brickLayer.width = Math.floor(W * dpr);
@@ -2748,7 +2752,16 @@
   }
 
 
-  function mergeIrregularBricks(seedFrac) {
+  function mergeIrregularBricks(seedFrac, rngSeed) {
+    let _s = (rngSeed != null) ? (rngSeed >>> 0) : 0;
+    const rnd = (rngSeed != null)
+      ? () => {
+          _s = (_s + 0x6D2B79F5) | 0;
+          let t = Math.imul(_s ^ (_s >>> 15), 1 | _s);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        }
+      : Math.random;
     // Fusiona semillas en ladrillos 2x2 / 2x1 / 1x2 / 3x2 (AABB opacos) → tamaños distintos
     const shapes = [
       { cw: 2, ch: 2 },
@@ -2763,7 +2776,7 @@
     ];
     const order = bricks.map((_, i) => i);
     for (let i = order.length - 1; i > 0; i--) {
-      const j = (Math.random() * (i + 1)) | 0;
+      const j = (rnd() * (i + 1)) | 0;
       const t = order[i]; order[i] = order[j]; order[j] = t;
     }
     const claimed = new Uint8Array(cols * rows);
@@ -2777,7 +2790,7 @@
       if (!keep[bi]) continue;
       const seed = bricks[bi];
       if (claimed[seed.iy * cols + seed.ix]) continue;
-      const sh = shapes[(Math.random() * shapes.length) | 0];
+      const sh = shapes[(rnd() * shapes.length) | 0];
       const cells = [];
       let ok = true;
       for (let dy = 0; dy < sh.ch && ok; dy++) {
@@ -3359,7 +3372,7 @@
       const mechHApprox = imgH * fit;
       const oyPreferred = H * 0.60; // top of hand band in lower half
       const oy = Math.max(pad, Math.min(oyPreferred, H - paddleSpace - mechHApprox * 0.78));
-      fillBricksFromImage(fit, ox, oy);
+      fillBricksFromImage(fit, ox, oy, side === 'left' ? 0x81A10001 : 0x81A10002);
 
       const mechW = imgW * fitScale;
       const mechH = imgH * fitScale;
@@ -3563,8 +3576,8 @@
         }
       }
       groundY += 0.5;
-      // Tamaños distintos (2x1, 2x2, …) sin paneles voronoi enormes
-      mergeIrregularBricks(0.32);
+      // Tamaños distintos (2x1, 2x2, …) sin paneles voronoi enormes (semilla fija para guardar/cargar daño exacto)
+      mergeIrregularBricks(0.32, 0x81B20003);
       for (const br of bricks) {
         // UV desde AABB del ladrillo (tras merge)
         br.l8u = (br.baseX - originX) / Math.max(1e-6, imgW * fitScale);
@@ -4134,7 +4147,7 @@
         }
       }
       groundY += 0.5;
-      mergeIrregularBricks(0.22);
+      mergeIrregularBricks(0.22, 0x81D40005);
       for (const br of bricks) {
         br.l8u = (br.baseX - originX) / Math.max(1e-6, imgW * fitScale);
         br.l8v = (br.baseY - originY) / Math.max(1e-6, imgH * fitScale);
@@ -5819,6 +5832,29 @@
         speed: Math.min(7.4, 5.4 + Math.min(2, W / 420)) * 0.7 * effectiveBallSpeedMult(),
       };
       stickBallToPaddle();
+      if (l8BootSkipForSave) {
+        l8BootSkipForSave = false;
+        l8Intro = false;
+        l8IntroT = 999;
+        l8CamY = 1;
+        l8HandsSpawned = 0;
+        l8HandSpawnAt = 0;
+        l8HandsAutoDone = false;
+        l8Phase = 'idle';
+        l8EyeFlashT = 0;
+        l8HeadStartCount = 0;
+        l8TorsoStartCount = 0;
+        l8TorsoStage = 'chest';
+        l8Lasers = [];
+        l8LaserCd = 0;
+        l8LasersDone = false;
+        l8Fade = null;
+        clearL8HandStructures();
+        updateHud();
+        try { noteLevelStart(); } catch (_) {}
+        running = true;
+        return;
+      }
       if (l8BootSkipToTorso) {
         // Atajo: como DESPUÉS de la transición a negro → torso jugable
         l8Intro = false;
@@ -7100,6 +7136,42 @@
     return (it && it.ballPower) || 1;
   }
 
+  const L8_HEAD_BALL_CHIP_MAX = 10;
+  function l8HeadClusterChip(br0) {
+    if (!level().queenBoss || l8Phase !== 'head' || !grid || !cols || !rows) return;
+    const r = Math.max(8, (ball ? ball.r : 10) * 0.75);
+    const r2 = r * r;
+    const cx = br0.x + br0.w * 0.5;
+    const cy = br0.y + br0.h * 0.5;
+    const cs = Math.max(0.5, cellScreen || 2);
+    const span = Math.min(12, Math.ceil(r / cs) + 1);
+    let chipped = 0;
+    for (let dy = -span; dy <= span && chipped < L8_HEAD_BALL_CHIP_MAX; dy++) {
+      const iy = br0.iy + dy;
+      if (iy < 0 || iy >= rows) continue;
+      for (let dx = -span; dx <= span && chipped < L8_HEAD_BALL_CHIP_MAX; dx++) {
+        const ix = br0.ix + dx;
+        if (ix < 0 || ix >= cols) continue;
+        const id = grid[iy * cols + ix];
+        if (!(id >= 0)) continue;
+        const nb = bricks[id];
+        if (!nb || nb === br0 || !nb.alive || nb.falling || nb.settled) continue;
+        const ddx = (nb.x + nb.w * 0.5) - cx;
+        const ddy = (nb.y + nb.h * 0.5) - cy;
+        if (ddx * ddx + ddy * ddy > r2) continue;
+        nb.alive = false;
+        nb.falling = false;
+        nb.settled = false;
+        clearBrickGrid(nb, id);
+        chipped++;
+      }
+    }
+    if (chipped > 0) {
+      window.__hudBrickDirty = true;
+      rebuildBrickLayerAlive();
+    }
+  }
+
   function hitBrick(br) {
     if (!br.alive || br.falling || br.settled) return;
     bumpCam(0.55);
@@ -7128,6 +7200,7 @@
       score += gain;
       triggerHitStop(45);
       if (br.hp <= 0) {
+        if (level().queenBoss && l8Phase === 'head') l8HeadClusterChip(br);
         destroyBrick(br, 0);
         spawnCoinFly(hx, hy, 2 + (comboMult > 2 ? 2 : 0));
       } else {
@@ -10332,10 +10405,275 @@
     }, ms || 1800);
   }
 
+  const saveToastEl = document.getElementById('saveToast');
+  function showSaveToast(title, sub, ms, isError) {
+    if (!saveToastEl) {
+      showMenuHint(title, sub, ms);
+      return;
+    }
+    saveToastEl.classList.toggle('error', !!isError);
+    saveToastEl.innerHTML = `<strong>${title}</strong>${sub ? `<span>${sub}</span>` : ''}`;
+    saveToastEl.classList.add('show');
+    clearTimeout(window.__saveToastHide);
+    window.__saveToastHide = setTimeout(() => {
+      saveToastEl.classList.remove('show');
+    }, ms || 2400);
+  }
+
+  function animateSaveButton(ok) {
+    const btn = document.getElementById('btnSave');
+    if (!btn) return;
+    const lbl = btn.querySelector('.btn-label');
+    btn.classList.remove('saving-pop');
+    void btn.offsetWidth;
+    btn.classList.add('saving-pop');
+    clearTimeout(window.__saveBtnAnimT);
+    if (ok) {
+      btn.classList.add('saved');
+      if (lbl) lbl.textContent = '✓ Guardado';
+      window.__saveBtnAnimT = setTimeout(() => {
+        btn.classList.remove('saved', 'saving-pop');
+        if (lbl) lbl.textContent = 'Guardar';
+      }, 1500);
+    } else {
+      window.__saveBtnAnimT = setTimeout(() => {
+        btn.classList.remove('saving-pop');
+      }, 450);
+    }
+  }
+
+  function encodeDeadBitset(brickArr) {
+    const n = brickArr ? brickArr.length : 0;
+    if (!n) return '';
+    const bytes = new Uint8Array((n + 7) >> 3);
+    for (let i = 0; i < n; i++) {
+      const br = brickArr[i];
+      if (!br || !br.alive || br.falling || br.settled) {
+        bytes[i >> 3] |= (1 << (i & 7));
+      }
+    }
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function decodeDeadBitset(b64, expectedLen) {
+    const dead = new Uint8Array(expectedLen);
+    if (!b64 || !expectedLen) return dead;
+    try {
+      const bin = atob(b64);
+      const len = Math.min(expectedLen, bin.length * 8);
+      for (let i = 0; i < len; i++) {
+        if ((bin.charCodeAt(i >> 3) >> (i & 7)) & 1) dead[i] = 1;
+      }
+    } catch (_) {}
+    return dead;
+  }
+
+  function applyDeadBitsetToStructure(S, b64, expectedTotal) {
+    if (!S || !S.bricks || !S.bricks.length) return 0;
+    applyStructure(S);
+    const n = bricks.length;
+    const totalSaved = expectedTotal | 0;
+    if (b64 && totalSaved > 0) {
+      const deadMask = decodeDeadBitset(b64, totalSaved);
+      if (n === totalSaved) {
+        for (let i = 0; i < n; i++) {
+          if (!deadMask[i]) continue;
+          const br = bricks[i];
+          br.alive = false;
+          br.falling = false;
+          br.settled = false;
+          clearBrickGrid(br, i);
+        }
+      } else {
+        for (let i = 0; i < n; i++) {
+          const si = Math.min(totalSaved - 1, Math.floor((i * totalSaved) / n));
+          if (!deadMask[si]) continue;
+          const br = bricks[i];
+          br.alive = false;
+          br.falling = false;
+          br.settled = false;
+          clearBrickGrid(br, i);
+        }
+      }
+    }
+    let live = 0;
+    for (let i = 0; i < n; i++) {
+      const br = bricks[i];
+      if (br.alive && !br.falling && !br.settled) live++;
+    }
+    rebuildBrickLayerAlive();
+    S.structureStartCount = n;
+    S.structureCount = live;
+    structureStartCount = n;
+    structureCount = live;
+    return live;
+  }
+
+  function captureL8BossState() {
+    if (!level().queenBoss) return null;
+    if (l8Phase === 'hands' && structures.length) {
+      const hands = [];
+      for (const S of structures) {
+        if (!S || !S.l8Side) continue;
+        hands.push({
+          side: S.l8Side,
+          total: S.bricks ? S.bricks.length : 0,
+          dead: encodeDeadBitset(S.bricks || []),
+        });
+      }
+      if (!hands.length) return null;
+      return {
+        phase: 'hands',
+        handsSpawned: Math.max(l8HandsSpawned | 0, hands.length),
+        hands,
+      };
+    }
+    if (l8Phase === 'head') {
+      const arr = (structures[0] && structures[0].bricks) ? structures[0].bricks : bricks;
+      return {
+        phase: 'head',
+        total: arr ? arr.length : 0,
+        dead: encodeDeadBitset(arr || []),
+      };
+    }
+    if (l8Phase === 'torso') {
+      const arr = (structures[0] && structures[0].bricks) ? structures[0].bricks : bricks;
+      return {
+        phase: 'torso',
+        torsoStage: l8TorsoStage === 'armor' ? 'armor' : 'chest',
+        total: arr ? arr.length : 0,
+        dead: encodeDeadBitset(arr || []),
+      };
+    }
+    if (l8Phase === 'fade') {
+      return {
+        phase: 'torso',
+        torsoStage: 'chest',
+        total: 0,
+        dead: '',
+      };
+    }
+    return null;
+  }
+
+  async function restoreL8BossState(boss) {
+    if (!level().queenBoss || !boss || !boss.phase) return;
+    l8Intro = false;
+    l8IntroT = 999;
+    l8CamY = 1;
+    l8Fade = null;
+    l8Lasers = [];
+    l8Debris = [];
+    bombs = [];
+    playerBomb = null;
+    l8EyeFlashT = 0;
+
+    if (boss.phase === 'hands' && Array.isArray(boss.hands) && boss.hands.length) {
+      l8Phase = 'hands';
+      l8HandsAutoDone = false;
+      l8HandsSpawned = 0;
+      clearL8HandStructures();
+      for (const h of boss.hands) {
+        const side = h && h.side === 'right' ? 'right' : 'left';
+        const S = await spawnL8Hand(side);
+        if (S && h && h.dead) {
+          applyDeadBitsetToStructure(S, h.dead, h.total);
+        }
+      }
+      l8HandsSpawned = Math.max(structures.length, boss.handsSpawned | 0);
+      if (structures.length === 1) {
+        l8HandSpawnAt = performance.now();
+      } else {
+        l8HandSpawnAt = 0;
+      }
+      aliveCount = 0;
+      for (const st of structures) aliveCount += st.bricks.length;
+      if (structures.length) applyStructure(structures[0]);
+      refreshTotalStructureCount();
+      launched = false;
+      stickBallToPaddle();
+      updateHud();
+      return;
+    }
+
+    if (boss.phase === 'head') {
+      l8Phase = 'head';
+      l8HandsSpawned = 2;
+      l8HandSpawnAt = 0;
+      l8LaserCd = 1.2 + Math.random() * 0.5;
+      l8LasersDone = false;
+      clearL8HandStructures();
+      const S = await spawnL8Head();
+      if (S) {
+        if (boss.dead) applyDeadBitsetToStructure(S, boss.dead, boss.total);
+        l8HeadStartCount = S.bricks.length;
+        structureStartCount = S.bricks.length;
+        S.structureStartCount = S.bricks.length;
+        refreshTotalStructureCount();
+        syncL8HeadToQueen();
+      }
+      launched = false;
+      stickBallToPaddle();
+      updateHud();
+      return;
+    }
+
+    if (boss.phase === 'torso') {
+      l8Phase = 'torso';
+      l8HandsSpawned = 2;
+      l8HandSpawnAt = 0;
+      l8LaserCd = 0;
+      l8LasersDone = false;
+      l8TorsoQuakeT = 0;
+      if (l8BgTorsoImg) bgImg = l8BgTorsoImg;
+      clearL8HandStructures();
+      if (boss.torsoStage === 'armor') {
+        l8TorsoStage = 'armor';
+        applyL8ArmorFeel();
+        const S = await spawnL8RestArmor();
+        if (S) {
+          if (boss.dead) applyDeadBitsetToStructure(S, boss.dead, boss.total);
+          l8TorsoStartCount = S.bricks.length;
+          structureStartCount = S.bricks.length;
+          S.structureStartCount = S.bricks.length;
+          refreshTotalStructureCount();
+          syncL8TorsoToQueen();
+        }
+      } else {
+        l8TorsoStage = 'chest';
+        const S = await spawnL8Torso();
+        if (S) {
+          if (boss.dead) applyDeadBitsetToStructure(S, boss.dead, boss.total);
+          l8TorsoStartCount = S.bricks.length;
+          structureStartCount = S.bricks.length;
+          S.structureStartCount = S.bricks.length;
+          refreshTotalStructureCount();
+          syncL8TorsoToQueen();
+        }
+      }
+      launched = false;
+      stickBallToPaddle();
+      updateHud();
+    }
+  }
+
+  function currentBossProgressPct() {
+    if (level().queenBoss && l8Phase === 'hands' && structures.length) {
+      const t = l8HandsTotals();
+      if (t.start > 0) return Math.max(0, Math.min(100, Math.round((t.live / t.start) * 100)));
+    }
+    const start = structureStartCount || 1;
+    const left = structureCount || 0;
+    return Math.max(0, Math.min(100, Math.round((left / start) * 100)));
+  }
+
   function saveGameProgress() {
     try {
+      const l8Boss = captureL8BossState();
       const payload = {
-        v: 1,
+        v: 2,
         levelIndex,
         score,
         lives,
@@ -10346,12 +10684,19 @@
         laserCannonsActive: !!laserCannonsActive,
         laserExpireAt: laserCannonsActive ? (laserExpireAt || 0) : 0,
         crackIntensity,
+        l8Boss,
       };
       localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
-      showMenuHint('Partida guardada', 'Progreso: nivel, dinero, vidas, mochila', 2200);
+      animateSaveButton(true);
+      const phaseLbl = l8Boss ? l8PhaseLabel() : '';
+      const sub = phaseLbl
+        ? `${phaseLbl} (${currentBossProgressPct()}% resto) · $${score} · ♥${lives}`
+        : `${level().name} · $${score} · ♥${lives}`;
+      showSaveToast('✓ Partida guardada', sub, 2600, false);
     } catch (err) {
       console.warn('save failed', err);
-      showMenuHint('No se pudo guardar', 'Revisa el almacenamiento del navegador', 2000);
+      animateSaveButton(false);
+      showSaveToast('No se pudo guardar', 'Revisa el almacenamiento del navegador', 2400, true);
     }
   }
 
@@ -10361,17 +10706,17 @@
       const raw = localStorage.getItem(SAVE_KEY);
       if (!raw) {
         if (titleActive) showTitleHint('No hay partida guardada', 2200);
-        else showMenuHint('No hay partida guardada', 'Progreso: nivel, dinero, vidas, mochila', 2200);
+        else showSaveToast('No hay partida guardada', 'Guarda tu avance desde Pausa', 2200, true);
         return;
       }
       data = JSON.parse(raw);
     } catch (err) {
       console.warn('load parse failed', err);
-      showMenuHint('No hay partida guardada', 'Archivo inválido', 2000);
+      showSaveToast('No hay partida guardada', 'Archivo inválido', 2000, true);
       return;
     }
     if (!data || typeof data.levelIndex !== 'number') {
-      showMenuHint('No hay partida guardada', 'Datos incompletos', 2000);
+      showSaveToast('No hay partida guardada', 'Datos incompletos', 2000, true);
       return;
     }
     const li = Math.max(0, Math.min(LEVELS.length - 1, data.levelIndex | 0));
@@ -10379,7 +10724,10 @@
     closeAllMenus();
     setPauseBtn(false);
     levelIndex = li;
-    l8BootSkipToHead = false; // load = inicio de nivel (intro completo en L8)
+    l8BootSkipToHead = false;
+    l8BootSkipToTorso = false;
+    const hasL8Boss = !!(LEVELS[li] && LEVELS[li].queenBoss && data.l8Boss && data.l8Boss.phase);
+    l8BootSkipForSave = hasL8Boss;
     syncLevelUrl();
     loading.classList.remove('hide');
     loading.textContent = `Cargando ${level().name}…`;
@@ -10405,10 +10753,17 @@
           }
         } catch (_) {}
       }
+      if (hasL8Boss) {
+        await restoreL8BossState(data.l8Boss);
+      }
       updateHud();
       loading.classList.add('hide');
-      showMenuHint('Partida cargada', `${level().name} · $` + score + ` · ♥` + lives, 2400);
+      const loadedSub = hasL8Boss
+        ? `${level().name} · ${l8PhaseLabel()} (${currentBossProgressPct()}% resto)`
+        : `${level().name} · $` + score + ` · ♥` + lives;
+      showSaveToast('Partida cargada', loadedSub, 2600, false);
     } catch (err) {
+      l8BootSkipForSave = false;
       loading.textContent = 'No pude cargar la partida.';
       console.error(err);
     }
