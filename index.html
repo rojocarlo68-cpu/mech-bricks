@@ -155,15 +155,8 @@
     }
     #score .bills { font-size: 18px; line-height: 1; }
     #lives { display: flex; gap: 6px; }
-    .heart-wrap { width: 22px; height: 20px; position: relative; display: inline-block; }
-    .heart-wrap::before {
-      content: "♥"; position: absolute; inset: 0;
-      font-size: 22px; line-height: 20px; color: rgba(74, 10, 92, 0.22);
-    }
-    .heart-fill {
-      position: absolute; left: 0; top: 0; bottom: 0; overflow: hidden;
-      font-size: 22px; line-height: 20px; color: #4a0a5c;
-    }
+    .heart-wrap { width: 22px; height: 20px; position: relative; display: inline-flex; align-items: center; justify-content: center; }
+    .heart-svg { width: 22px; height: 20px; display: block; overflow: visible; }
     #btnBomb {
       position: absolute;
       top: max(8px, env(safe-area-inset-top));
@@ -952,7 +945,7 @@
       <div id="estateTray" aria-label="Catalogo de terreno"></div>
     </div>
   </div>
-  <script src="game.js?v=105"></script>
+  <script src="game.js?v=106"></script>
   <script src="estate.js?v=2"></script>
 </body>
 </html>

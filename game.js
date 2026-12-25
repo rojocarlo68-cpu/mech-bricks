@@ -1081,12 +1081,18 @@
     }
   }
 
+  const HEART_PATH = 'M12 20.6C12 20.6 2.5 14.3 2.5 7.4C2.5 4.2 5 1.8 8 1.8C9.8 1.8 11.3 2.7 12 4.1C12.7 2.7 14.2 1.8 16 1.8C19 1.8 21.5 4.2 21.5 7.4C21.5 14.3 12 20.6 12 20.6Z';
   function renderLives() {
+    const slots = Math.max(START_LIVES, Math.ceil(Math.max(0, lives) - 0.001));
     let rem = lives;
-    livesEl.innerHTML = Array.from({ length: START_LIVES }, () => {
+    livesEl.innerHTML = Array.from({ length: slots }, (_, idx) => {
       const fill = Math.max(0, Math.min(1, rem));
       rem -= 1;
-      return `<span class="heart-wrap"><span class="heart-fill" style="width:${(fill * 100).toFixed(1)}%">♥</span></span>`;
+      const cid = 'hc_' + idx;
+      const clipW = (fill * 24).toFixed(2);
+      const isPartial = fill > 0.001 && fill < 0.999;
+      const outline = isPartial ? ' stroke="#4a0a5c" stroke-opacity="0.55" stroke-width="1.2"' : '';
+      return `<span class="heart-wrap" data-fill="${fill.toFixed(2)}"><svg class="heart-svg" viewBox="0 0 24 22" aria-hidden="true"><defs><clipPath id="${cid}"><rect x="0" y="0" width="${clipW}" height="22"/></clipPath></defs><path d="${HEART_PATH}" fill="rgba(74, 10, 92, 0.22)"${outline}/><path d="${HEART_PATH}" fill="#4a0a5c" clip-path="url(#${cid})"/></svg></span>`;
     }).join('');
   }
 
@@ -4907,6 +4913,8 @@
   const BOILER_S_FAR = 0.14;
   const BOILER_S_SPIN = 0.86;
   const BOILER_S_CLOSE = 1.24;
+  const boilerEnergyImg = new Image();
+  boilerEnergyImg.src = 'boiler-b07-energy.png?v=1';
 
   function wdRegionIndex(u, v) {
     if (v < 0.17) {
@@ -5374,10 +5382,12 @@
       hit: false,
       dodged: false,
       age: 0,
+      trail: [],
+      sparks: [],
     };
     bumpCam(6);
     wd.cam.v += -2.8 * 60;
-    spawnDust(W * 0.5, wd.sandBall.y, 'rgb(225,180,110)', 28, { spread: 3.2, up: 1.5, big: true, long: true, jitter: 55 });
+    spawnDust(W * 0.5, wd.sandBall.y, 'rgb(95,210,255)', 26, { spread: 3.2, up: 1.5, big: true, long: true, jitter: 55 });
   }
 
   function boilerChooseNextAttack() {
@@ -5493,10 +5503,16 @@
       if (!wd.swiped && wd.stT >= 0.25) {
         wd.swiped = true;
         wd.clawSlashT = 1.15;
-        bumpCam(9.0);
+        bumpCam(9.5);
         wd.cam.v += -4.2 * 60;
         spawnDust(W * 0.5, H * 0.45, 'rgb(235,190,120)', 34, { spread: 3.4, up: 1.8, big: true, long: true, jitter: 70 });
         spawnDust(W * 0.5, H * 0.72, 'rgb(210,165,105)', 24, { ground: true, hemisphere: true, spread: 2.8, up: 2.6, big: true, long: true, jitter: 65 });
+        if (!gameOver && !won) {
+          const dealt = loseQuarterLife();
+          hurtFlash = Math.max(hurtFlash, dealt ? 0.34 : 0.22);
+          wd.clawDmgT = 1.15;
+          wd.clawDmgText = dealt ? '−¼ ♥' : 'ESCUDO';
+        }
       }
       if (u >= 1) boilerSetState('retreat');
     } else if (st === 'retreat') {
@@ -5518,7 +5534,12 @@
     wd.speedK += (speedK - wd.speedK) * Math.min(1, dt * 4.5);
     wd.wheelPhase = ((wd.wheelPhase || 0) + dt * (5.5 + wd.speedK * 18.0)) % 1;
     if (wd.clawSlashT > 0) wd.clawSlashT = Math.max(0, wd.clawSlashT - dt);
+    if (wd.clawDmgT > 0) wd.clawDmgT = Math.max(0, wd.clawDmgT - dt);
     if (wd.dodgeFlashT > 0) wd.dodgeFlashT = Math.max(0, wd.dodgeFlashT - dt);
+    if (wd.energyImpact) {
+      wd.energyImpact.t += dt;
+      if (wd.energyImpact.t >= wd.energyImpact.max) wd.energyImpact = null;
+    }
 
     if (wd.blend) {
       const dur = wd.blend.dur || T.blend;
@@ -5540,16 +5561,30 @@
         sb.rightEdge = W - safeMargin;
         sb.rx = Math.max(24, (sb.rightEdge - sb.leftEdge) * 0.5);
       }
-      if (Math.random() < dt * 40 && wd.dust.length < 150) {
-        wd.dust.push({
-          x: sb.x + (Math.random() - 0.5) * sb.rx * 1.6,
-          y: sb.y - sb.ry * 0.4 + (Math.random() - 0.5) * sb.ry * 0.6,
-          vx: (Math.random() - 0.5) * 2.2,
-          vy: -1.8 - Math.random() * 2.4,
-          r: 6 + Math.random() * 12,
-          life: 0, max: 0.45 + Math.random() * 0.3,
-          a: 0.55, front: true,
+      if (!sb.trail) sb.trail = [];
+      sb.trail.push({ x: sb.x, y: sb.y, rx: sb.rx, ry: sb.ry, t: sb.age });
+      if (sb.trail.length > 14) sb.trail.shift();
+      if (!sb.sparks) sb.sparks = [];
+      if (Math.random() < dt * 75 && sb.sparks.length < 52) {
+        sb.sparks.push({
+          x: sb.x + (Math.random() - 0.5) * sb.rx * 1.9,
+          y: sb.y - sb.ry * 0.25 + (Math.random() - 0.5) * sb.ry * 1.2,
+          vx: (Math.random() - 0.5) * 95,
+          vy: -(90 + Math.random() * 190),
+          r: 1.6 + Math.random() * 3.8,
+          star: Math.random() < 0.45,
+          phase: Math.random() * Math.PI * 2,
+          life: 0,
+          max: 0.28 + Math.random() * 0.34,
         });
+      }
+      for (let i = sb.sparks.length - 1; i >= 0; i--) {
+        const sp = sb.sparks[i];
+        sp.life += dt;
+        if (sp.life >= sp.max) { sb.sparks.splice(i, 1); continue; }
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        sp.vx *= 0.96;
       }
       if (!sb.hit && paddle && !gameOver && !won) {
         const pL = paddle.x, pR = paddle.x + paddle.w;
@@ -5559,12 +5594,13 @@
         if (overlapY && overlapX) {
           sb.hit = true;
           bumpCam(8.5);
-          spawnDust(paddle.x + paddle.w * 0.5, paddle.y, 'rgb(230,180,105)', 30, { spread: 3.0, up: 2.2, big: true, long: true, jitter: 45 });
+          wd.energyImpact = { x: sb.x, y: paddle.y, rx: sb.rx, t: 0, max: 0.55 };
+          spawnDust(paddle.x + paddle.w * 0.5, paddle.y, 'rgb(95,215,255)', 32, { spread: 3.2, up: 2.4, big: true, long: true, jitter: 48 });
           loseLife();
         } else if (!sb.dodged && sb.y - sb.ry * 0.88 > pB) {
           sb.dodged = true;
           wd.dodgeFlashT = 0.9;
-          spawnDust(paddle.x + paddle.w * 0.5, paddle.y, 'rgb(245,215,155)', 12, { spread: 1.8, up: 1.2, jitter: 20 });
+          spawnDust(paddle.x + paddle.w * 0.5, paddle.y, 'rgb(155,235,255)', 12, { spread: 1.8, up: 1.2, jitter: 20 });
         }
       }
       if (sb.y - sb.ry > H + 60) wd.sandBall = null;
@@ -5902,32 +5938,42 @@
     }
     ctx.restore();
 
-    // 3. Vórtice de arena y telégrafo de carga durante el giro de 360°
+    // 3. Vórtice de energía azul y carga durante el giro de 360°
     if (wd.state === 'spin360') {
       const u = Math.min(1, wd.stT / BOILER_T.spin360);
       const cy = wd.baseY - mh * 0.44;
       ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
       for (let r = 0; r < 3; r++) {
-        const ang = wd.t * (8 + r * 3) + r * 2.1;
+        const ang = wd.t * (9 + r * 3.5) + r * 2.1;
         const rx = mw * (0.48 + r * 0.14) * (0.65 + 0.45 * u);
         const ry = mh * (0.09 + r * 0.03);
-        ctx.strokeStyle = `rgba(235,190,115,${0.25 + 0.40 * u})`;
-        ctx.lineWidth = Math.max(2, mw * 0.02);
+        ctx.strokeStyle = r === 1
+          ? `rgba(170,240,255,${0.30 + 0.48 * u})`
+          : `rgba(45,165,255,${0.26 + 0.44 * u})`;
+        ctx.lineWidth = Math.max(2, mw * 0.022);
         ctx.beginPath();
-        ctx.ellipse(wd.cx, cy + (r - 1) * mh * 0.12, rx, ry, Math.sin(ang) * 0.14, 0, Math.PI * 2);
+        ctx.ellipse(wd.cx, cy + (r - 1) * mh * 0.12, rx, ry, Math.sin(ang) * 0.16, 0, Math.PI * 2);
         ctx.stroke();
       }
-      if (u > 0.35) {
-        const charge = (u - 0.35) / 0.65;
-        const sr = Math.max(10, mw * 0.36 * charge);
-        const sg = ctx.createRadialGradient(wd.cx - sr * 0.25, cy - sr * 0.25, sr * 0.1, wd.cx, cy, sr);
-        sg.addColorStop(0, `rgba(255,230,175,${0.85 * charge})`);
-        sg.addColorStop(0.55, `rgba(210,155,80,${0.78 * charge})`);
-        sg.addColorStop(1, 'rgba(130,85,35,0)');
+      if (u > 0.30) {
+        const charge = (u - 0.30) / 0.70;
+        const sr = Math.max(12, mw * 0.44 * charge);
+        const sg = ctx.createRadialGradient(wd.cx, cy, sr * 0.06, wd.cx, cy, sr);
+        sg.addColorStop(0, `rgba(240,252,255,${0.92 * charge})`);
+        sg.addColorStop(0.38, `rgba(70,195,255,${0.75 * charge})`);
+        sg.addColorStop(0.75, `rgba(15,85,235,${0.38 * charge})`);
+        sg.addColorStop(1, 'rgba(0,40,180,0)');
         ctx.fillStyle = sg;
         ctx.beginPath();
         ctx.arc(wd.cx, cy, sr, 0, Math.PI * 2);
         ctx.fill();
+        if (boilerEnergyImg.complete && boilerEnergyImg.naturalWidth > 0) {
+          const ew = mw * 0.56 * charge * (0.94 + 0.08 * Math.sin(wd.t * 28));
+          const eh = ew * (boilerEnergyImg.naturalHeight / boilerEnergyImg.naturalWidth);
+          ctx.globalAlpha = 0.78 * charge;
+          ctx.drawImage(boilerEnergyImg, wd.cx - ew * 0.5, cy - eh * 0.5, ew, eh);
+        }
       }
       ctx.restore();
     }
@@ -5935,69 +5981,141 @@
 
   function drawBoilerFrontFX() {
     if (!wd) return;
-    const padW = paddle ? paddle.w : Math.max(60, W * 0.18);
-    const safeMargin = Math.min(W * 0.34, Math.max(padW + 14, 72));
-
-    const showSafeCues = (wd.state === 'spin360' && wd.stT > BOILER_T.spin360 * 0.32) || !!wd.sandBall;
-    if (showSafeCues) {
-      const pulse = 0.55 + 0.45 * Math.sin(wd.t * 18);
-      ctx.save();
-      ctx.fillStyle = `rgba(255,140,40,${0.05 + 0.05 * pulse})`;
-      ctx.fillRect(safeMargin, H * 0.55, W - safeMargin * 2, H * 0.45);
-      ctx.fillStyle = `rgba(95,245,165,${0.10 + 0.10 * pulse})`;
-      ctx.fillRect(0, H * 0.70, safeMargin, H * 0.30);
-      ctx.fillRect(W - safeMargin, H * 0.70, safeMargin, H * 0.30);
-      ctx.fillStyle = `rgba(150,255,195,${0.65 + 0.35 * pulse})`;
-      ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('◄ AQUÍ', safeMargin * 0.5, H * 0.77);
-      ctx.fillText('AQUÍ ►', W - safeMargin * 0.5, H * 0.77);
-      ctx.restore();
-    }
 
     if (wd.sandBall) {
       const sb = wd.sandBall;
-      ctx.save();
-      ctx.translate(sb.x, sb.y);
-      const tailG = ctx.createLinearGradient(0, -sb.ry * 2.1, 0, sb.ry * 0.4);
-      tailG.addColorStop(0, 'rgba(225,180,110,0)');
-      tailG.addColorStop(1, 'rgba(225,175,105,0.45)');
-      ctx.fillStyle = tailG;
-      ctx.beginPath();
-      ctx.ellipse(0, -sb.ry * 0.75, sb.rx * 0.96, sb.ry * 1.25, 0, 0, Math.PI * 2);
-      ctx.fill();
+      const pulse = 1 + 0.055 * Math.sin(wd.t * 24);
+      const flicker = 0.88 + 0.12 * Math.sin(wd.t * 37);
+      const imgReady = boilerEnergyImg.complete && boilerEnergyImg.naturalWidth > 0;
+      const aspect = imgReady ? (boilerEnergyImg.naturalHeight / boilerEnergyImg.naturalWidth) : 1.78;
+      const drawW = sb.rx * 2.38 * pulse;
+      const drawH = Math.max(sb.ry * 2.6, drawW * aspect * 0.92);
 
-      const bg = ctx.createRadialGradient(-sb.rx * 0.25, -sb.ry * 0.28, sb.rx * 0.08, 0, 0, Math.max(sb.rx, sb.ry));
-      bg.addColorStop(0, '#f5d9a0');
-      bg.addColorStop(0.45, '#cfa05a');
-      bg.addColorStop(0.82, '#8d5d28');
-      bg.addColorStop(1, '#4d3012');
-      ctx.fillStyle = bg;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, sb.rx, sb.ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-
+      // 1. Estela de luz / rastro lucero detrás del proyectil
       ctx.save();
-      ctx.beginPath();
-      ctx.ellipse(0, 0, sb.rx, sb.ry, 0, 0, Math.PI * 2);
-      ctx.clip();
-      for (let i = 0; i < 14; i++) {
-        const a = sb.rot + i * 0.95;
-        const rr = 0.22 + (i % 5) * 0.16;
-        const px = Math.cos(a) * sb.rx * rr;
-        const py = Math.sin(a * 1.15) * sb.ry * rr;
-        const pr = Math.max(4, sb.rx * (0.05 + (i % 3) * 0.03));
-        ctx.fillStyle = (i & 1) ? 'rgba(65,40,16,0.42)' : 'rgba(255,230,175,0.34)';
+      ctx.globalCompositeOperation = 'lighter';
+      // Estela suave de luz (sin bordes duros) con 3 haces difuminados
+      for (let b = 0; b < 3; b++) {
+        const bw = sb.rx * (1.05 - b * 0.24);
+        const bh = drawH * (1.28 - b * 0.16);
+        const by = sb.y - bh * 0.48;
+        ctx.save();
+        ctx.translate(sb.x, by);
+        ctx.scale(1, bh / Math.max(1, bw));
+        const bg = ctx.createRadialGradient(0, 0, bw * 0.04, 0, 0, bw);
+        bg.addColorStop(0, b === 2 ? 'rgba(225,250,255,0.34)' : 'rgba(95,210,255,0.22)');
+        bg.addColorStop(0.45, 'rgba(35,145,255,0.14)');
+        bg.addColorStop(1, 'rgba(0,70,220,0)');
+        ctx.fillStyle = bg;
         ctx.beginPath();
-        ctx.arc(px, py, pr, 0, Math.PI * 2);
+        ctx.arc(0, 0, bw, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
+      }
+
+      // Afterimages luminosos a lo largo de la trayectoria
+      if (imgReady && sb.trail && sb.trail.length > 1) {
+        const n = sb.trail.length;
+        for (let i = 0; i < n - 1; i++) {
+          const pt = sb.trail[i];
+          const f = (i + 1) / n;
+          const tw = drawW * (0.58 + 0.38 * f);
+          const th = drawH * (0.58 + 0.38 * f);
+          ctx.globalAlpha = 0.04 + 0.24 * f * f;
+          ctx.drawImage(boilerEnergyImg, pt.x - tw * 0.5, pt.y - th * 0.5, tw, th);
+        }
+      }
+
+      // Chispas y destellos lucero en la estela
+      if (sb.sparks && sb.sparks.length) {
+        for (const sp of sb.sparks) {
+          const k = 1 - sp.life / sp.max;
+          const tw = 0.65 + 0.35 * Math.sin(wd.t * 28 + sp.phase);
+          ctx.globalAlpha = k * tw * 0.95;
+          ctx.fillStyle = sp.star ? '#e8fbff' : '#66d6ff';
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, sp.r * (0.6 + 0.5 * k), 0, Math.PI * 2);
+          ctx.fill();
+          if (sp.star) {
+            const sr = sp.r * (2.6 + 1.4 * tw);
+            ctx.strokeStyle = 'rgba(210,248,255,0.85)';
+            ctx.lineWidth = Math.max(1, sp.r * 0.42);
+            ctx.beginPath();
+            ctx.moveTo(sp.x - sr, sp.y); ctx.lineTo(sp.x + sr, sp.y);
+            ctx.moveTo(sp.x, sp.y - sr * 1.25); ctx.lineTo(sp.x, sp.y + sr * 1.25);
+            ctx.stroke();
+          }
+        }
       }
       ctx.restore();
 
-      ctx.strokeStyle = 'rgba(255,225,165,0.58)';
-      ctx.lineWidth = 3.5;
+      // 2. Aura radial + sprite limpio de energía azul + núcleo incandescente
+      ctx.save();
+      ctx.translate(sb.x, sb.y);
+      ctx.globalCompositeOperation = 'lighter';
+      const auraR = Math.max(sb.rx * 1.38, sb.ry * 1.55) * pulse;
+      const auraG = ctx.createRadialGradient(0, 0, auraR * 0.08, 0, 0, auraR);
+      auraG.addColorStop(0, `rgba(225,250,255,${0.55 * flicker})`);
+      auraG.addColorStop(0.36, `rgba(40,175,255,${0.42 * flicker})`);
+      auraG.addColorStop(0.74, `rgba(12,80,235,${0.20 * flicker})`);
+      auraG.addColorStop(1, 'rgba(0,40,180,0)');
+      ctx.fillStyle = auraG;
       ctx.beginPath();
-      ctx.ellipse(0, 0, sb.rx * 1.03, sb.ry * 1.03, 0, 0, Math.PI * 2);
+      ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(sb.x, sb.y);
+      ctx.rotate(Math.sin(wd.t * 14) * 0.055);
+      if (imgReady) {
+        ctx.drawImage(boilerEnergyImg, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.34 * flicker;
+        ctx.drawImage(boilerEnergyImg, -drawW * 0.53, -drawH * 0.53, drawW * 1.06, drawH * 1.06);
+      } else {
+        const fg = ctx.createRadialGradient(0, 0, sb.rx * 0.1, 0, 0, Math.max(sb.rx, sb.ry));
+        fg.addColorStop(0, '#ffffff');
+        fg.addColorStop(0.42, '#4cc9ff');
+        fg.addColorStop(0.82, '#0a4be0');
+        fg.addColorStop(1, 'rgba(0,30,140,0)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, sb.rx, sb.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Núcleo blanco-cian vibrante
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.72 * flicker;
+      const coreR = Math.min(sb.rx, sb.ry) * 0.56 * pulse;
+      const coreG = ctx.createRadialGradient(0, 0, 0, 0, 0, coreR);
+      coreG.addColorStop(0, 'rgba(255,255,255,0.95)');
+      coreG.addColorStop(0.45, 'rgba(130,235,255,0.55)');
+      coreG.addColorStop(1, 'rgba(30,140,255,0)');
+      ctx.fillStyle = coreG;
+      ctx.beginPath();
+      ctx.arc(0, 0, coreR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (wd.energyImpact) {
+      const imp = wd.energyImpact;
+      const u = Math.min(1, imp.t / imp.max);
+      const a = 1 - u;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const r1 = imp.rx * (0.55 + u * 1.85);
+      ctx.strokeStyle = `rgba(120,230,255,${0.85 * a})`;
+      ctx.lineWidth = Math.max(2, 10 * a);
+      ctx.beginPath();
+      ctx.ellipse(imp.x, imp.y, r1, r1 * 0.48, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      const r2 = imp.rx * (0.35 + u * 1.25);
+      ctx.strokeStyle = `rgba(235,252,255,${0.75 * a})`;
+      ctx.lineWidth = Math.max(1.5, 5 * a);
+      ctx.beginPath();
+      ctx.ellipse(imp.x, imp.y, r2, r2 * 0.42, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -6007,7 +6125,7 @@
       ctx.save();
       if (k > 0.72) {
         const fl = (k - 0.72) / 0.28;
-        ctx.fillStyle = `rgba(255,215,150,${0.28 * fl})`;
+        ctx.fillStyle = `rgba(255,75,65,${0.32 * fl})`;
         ctx.fillRect(0, 0, W, H);
       }
       const progress = Math.min(1, (1 - k) * 4.5);
@@ -6041,6 +6159,22 @@
       ctx.font = 'bold 16px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('¡ESQUIVADO!', paddle ? paddle.x + paddle.w * 0.5 : W * 0.5, (paddle ? paddle.y : H * 0.85) - 18 - (1 - a) * 18);
+      ctx.restore();
+    }
+
+    if (wd.clawDmgT > 0) {
+      const a = Math.min(1, wd.clawDmgT / 1.15);
+      const y = H * 0.62 - (1 - a) * 34;
+      ctx.save();
+      ctx.font = '900 22px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = `rgba(30,5,12,${0.85 * a})`;
+      ctx.fillStyle = wd.clawDmgText === 'ESCUDO'
+        ? `rgba(150,235,255,${a})`
+        : `rgba(255,105,125,${a})`;
+      ctx.strokeText(wd.clawDmgText || '−¼ ♥', W * 0.5, y);
+      ctx.fillText(wd.clawDmgText || '−¼ ♥', W * 0.5, y);
       ctx.restore();
     }
   }
@@ -6092,7 +6226,7 @@
   function wardenHintTitle() {
     hint.classList.add('show');
     hint.innerHTML = level().boiler
-      ? '<strong>Nivel 10 — Boiler Unit B-07</strong><span>Giro 360° con bola de arena y zarpazo · ¡Toca para lanzar!</span>'
+      ? '<strong>Nivel 10 — Boiler Unit B-07</strong><span>Giro 360° con bola de energía azul y zarpazo · ¡Toca para lanzar!</span>'
       : '<strong>Nivel 9 — Mactronic Warden</strong><span>Te persigue por el desierto · ¡Toca para lanzar!</span>';
   }
 
@@ -7604,12 +7738,13 @@
       shieldCharges--;
       triggerHurtFX(false); // show impact even when shield consumes the hit
       updateHud();
-      return;
+      return false;
     }
-    lives = Math.max(0, +(lives - 0.25).toFixed(2));
+    lives = Math.max(0, Math.round((lives - 0.25) * 4) / 4);
     triggerHurtFX(false);
     updateHud();
     checkGameOver();
+    return true;
   }
 
   function destroyBrick(br, pts) {
@@ -11539,6 +11674,7 @@
     2: 'intro-l2.mp4?v=1',
     3: 'intro-level3.mp4?v=1',
     9: 'intro-l9.mp4?v=1',
+    10: 'intro-l10.mp4?v=1',
   };
   function introsDisabled() {
     try {
