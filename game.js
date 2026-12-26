@@ -7498,24 +7498,30 @@
     }
     const sp = (0.65 + wd.speedK * 1.05) * dt;
     for (const s of wd.streaks) {
-      s.d += sp * (0.25 + 1.75 * s.d);
-      if (s.d > 1.05) { s.d = 0.02 + Math.random() * 0.05; s.a = (Math.random() * 2 - 1) * 0.95; s.l = 0.5 + Math.random(); }
+      // vista trasera: las vetas retroceden del primer plano hacia el horizonte
+      s.d -= sp * (0.25 + 1.75 * s.d);
+      if (s.d < 0.0) { s.d = 1.0 + Math.random() * 0.05; s.a = (Math.random() * 2 - 1) * 0.95; s.l = 0.5 + Math.random(); }
     }
     wd.dirtAcc += (6 + wd.speedK * 26) * dt;
     while (wd.dirtAcc >= 1) {
       wd.dirtAcc -= 1;
       if (wd.dirt.length > 68) break;
       wd.dirt.push({
-        x: Math.random() * W, y: H * (0.76 + Math.random() * 0.22),
-        vx: (Math.random() - 0.5) * 3.4, vy: -(1.6 + Math.random() * 3.5),
+        ax: (Math.random() * 2 - 1) * 0.62, d: 0.80 + Math.random() * 0.22, x: 0, y: 0,
+        // vista trasera: los granos del suelo retroceden hacia el horizonte, convergiendo al punto de fuga
+        spd: 0.55 + Math.random() * 0.75,
         r: 0.9 + Math.random() * 2.4, life: 0, max: 0.45 + Math.random() * 0.5,
       });
+      { const q = wd.dirt[wd.dirt.length - 1]; const hy0 = wd.horizonY || H * 0.25; q.x = W * 0.5 + q.ax * W * q.d; q.y = hy0 + q.d * (H - hy0) * 1.02; }
     }
     for (let i = wd.dirt.length - 1; i >= 0; i--) {
       const p = wd.dirt[i];
       p.life += dt;
       if (p.life >= p.max) { wd.dirt.splice(i, 1); continue; }
-      p.x += p.vx * dt * 60; p.y += p.vy * dt * 60; p.vy += 0.16 * dt * 60;
+      p.d -= p.spd * (0.35 + wd.speedK) * dt * (0.3 + 1.2 * p.d);
+      if (p.d <= 0.02) { wd.dirt.splice(i, 1); continue; }
+      p.x = W * 0.5 + p.ax * W * p.d;
+      p.y = (wd.horizonY || H * 0.25) + p.d * (H - (wd.horizonY || H * 0.25)) * 1.02;
     }
     wd.bandPhase = (wd.bandPhase + dt * (0.42 + wd.speedK * 1.05)) % 1;
     if (wd.speedK > 0.45 && Math.random() < dt * 3.5 * wd.speedK) bumpCam(0.45);
@@ -7536,24 +7542,30 @@
     }
     const sp = (0.65 + wd.speedK * 1.05) * dt;
     for (const s of wd.streaks) {
-      s.d += sp * (0.25 + 1.75 * s.d);
-      if (s.d > 1.05) { s.d = 0.02 + Math.random() * 0.05; s.a = (Math.random() * 2 - 1) * 0.95; s.l = 0.5 + Math.random(); }
+      // vista trasera: las vetas retroceden del primer plano hacia el horizonte
+      s.d -= sp * (0.25 + 1.75 * s.d);
+      if (s.d < 0.0) { s.d = 1.0 + Math.random() * 0.05; s.a = (Math.random() * 2 - 1) * 0.95; s.l = 0.5 + Math.random(); }
     }
     wd.dirtAcc += (6 + wd.speedK * 24) * dt;
     while (wd.dirtAcc >= 1) {
       wd.dirtAcc -= 1;
       if (wd.dirt.length > 68) break;
       wd.dirt.push({
-        x: Math.random() * W, y: H * (0.76 + Math.random() * 0.22),
-        vx: (Math.random() - 0.5) * 3.4, vy: -(1.6 + Math.random() * 3.5),
+        ax: (Math.random() * 2 - 1) * 0.62, d: 0.80 + Math.random() * 0.22, x: 0, y: 0,
+        // vista trasera: los granos del suelo retroceden hacia el horizonte, convergiendo al punto de fuga
+        spd: 0.55 + Math.random() * 0.75,
         r: 0.9 + Math.random() * 2.4, life: 0, max: 0.45 + Math.random() * 0.5,
       });
+      { const q = wd.dirt[wd.dirt.length - 1]; const hy0 = wd.horizonY || H * 0.25; q.x = W * 0.5 + q.ax * W * q.d; q.y = hy0 + q.d * (H - hy0) * 1.02; }
     }
     for (let i = wd.dirt.length - 1; i >= 0; i--) {
       const p = wd.dirt[i];
       p.life += dt;
       if (p.life >= p.max) { wd.dirt.splice(i, 1); continue; }
-      p.x += p.vx * dt * 60; p.y += p.vy * dt * 60; p.vy += 0.16 * dt * 60;
+      p.d -= p.spd * (0.35 + wd.speedK) * dt * (0.3 + 1.2 * p.d);
+      if (p.d <= 0.02) { wd.dirt.splice(i, 1); continue; }
+      p.x = W * 0.5 + p.ax * W * p.d;
+      p.y = (wd.horizonY || H * 0.25) + p.d * (H - (wd.horizonY || H * 0.25)) * 1.02;
     }
     wd.bandPhase = (wd.bandPhase + dt * (0.42 + wd.speedK * 1.05)) % 1;
   }
@@ -8102,7 +8114,8 @@
           x: D.x + side * D.mechW,
           y: D.baseY - D.mechH * 0.16,
           vx: (Math.random() - 0.5) * 1.2,
-          vy: 1.0 + Math.random() * 1.4,
+          // vista trasera: el polvo levantado se aleja hacia el horizonte
+          vy: -(1.0 + Math.random() * 1.4),
           r: (2.5 + Math.random() * 4.5) * D.s,
           life: 0,
           max: 0.35 + Math.random() * 0.25,
@@ -8387,12 +8400,13 @@
       p.x += p.vx * dt * 60; p.y += p.vy * dt * 60;
       p.vx *= 0.985; p.r += dt * 6 * (0.5 + wd.s);
     }
-    // vetas de velocidad: salen del horizonte hacia la cámara (aceleran al acercarse)
+    // vetas de velocidad: retroceden del primer plano hacia el horizonte (vista trasera)
     const hy = wd.horizonY || H * 0.25;
     const sp = (0.55 + wd.speedK * 0.9) * dt;
     for (const s of wd.streaks) {
-      s.d += sp * (0.25 + 1.7 * s.d);
-      if (s.d > 1.05) { s.d = 0.02 + Math.random() * 0.05; s.a = (Math.random() * 2 - 1) * 0.95; s.l = 0.5 + Math.random(); }
+      // vista trasera: las vetas retroceden del primer plano hacia el horizonte
+      s.d -= sp * (0.25 + 1.7 * s.d);
+      if (s.d < 0.0) { s.d = 1.0 + Math.random() * 0.05; s.a = (Math.random() * 2 - 1) * 0.95; s.l = 0.5 + Math.random(); }
     }
     // tierra levantada en primer plano
     wd.dirtAcc += (5 + wd.speedK * 22) * dt;
@@ -8400,16 +8414,21 @@
       wd.dirtAcc -= 1;
       if (wd.dirt.length > 60) break;
       wd.dirt.push({
-        x: Math.random() * W, y: H * (0.78 + Math.random() * 0.2),
-        vx: (Math.random() - 0.5) * 3, vy: -(1.5 + Math.random() * 3.2),
+        ax: (Math.random() * 2 - 1) * 0.62, d: 0.80 + Math.random() * 0.22, x: 0, y: 0,
+        // vista trasera: los granos del suelo retroceden hacia el horizonte, convergiendo al punto de fuga
+        spd: 0.55 + Math.random() * 0.75,
         r: 0.8 + Math.random() * 2.2, life: 0, max: 0.45 + Math.random() * 0.5,
       });
+      { const q = wd.dirt[wd.dirt.length - 1]; const hy0 = wd.horizonY || H * 0.25; q.x = W * 0.5 + q.ax * W * q.d; q.y = hy0 + q.d * (H - hy0) * 1.02; }
     }
     for (let i = wd.dirt.length - 1; i >= 0; i--) {
       const p = wd.dirt[i];
       p.life += dt;
       if (p.life >= p.max) { wd.dirt.splice(i, 1); continue; }
-      p.x += p.vx * dt * 60; p.y += p.vy * dt * 60; p.vy += 0.16 * dt * 60;
+      p.d -= p.spd * (0.35 + wd.speedK) * dt * (0.3 + 1.2 * p.d);
+      if (p.d <= 0.02) { wd.dirt.splice(i, 1); continue; }
+      p.x = W * 0.5 + p.ax * W * p.d;
+      p.y = (wd.horizonY || H * 0.25) + p.d * (H - (wd.horizonY || H * 0.25)) * 1.02;
     }
     wd.bandPhase = (wd.bandPhase + dt * (0.35 + wd.speedK * 0.9)) % 1;
     if (wd.speedK > 0.5 && Math.random() < dt * 3 * wd.speedK) bumpCam(0.4);
@@ -8433,11 +8452,11 @@
     g.addColorStop(1, 'rgba(255,238,210,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, hy - H * 0.05, W, H * 0.11);
-    // suelo que corre hacia la cámara (bandas con perspectiva)
+    // suelo que se aleja hacia el horizonte (vista desde la parte trasera del vehículo)
     if (wd) {
       const N = 14, span = H - hy;
       for (let k = 0; k < N; k++) {
-        const d = ((k / N) + wd.bandPhase) % 1;
+        const d = (((k / N) - wd.bandPhase) % 1 + 1) % 1;
         const y = hy + span * d * d;
         const th = 1 + d * d * span * 0.05;
         ctx.fillStyle = (k & 1) ? `rgba(120,70,30,${0.05 + 0.10 * d})` : `rgba(255,225,170,${0.04 + 0.08 * d})`;
@@ -8832,10 +8851,16 @@
     ctx.lineCap = 'round';
     for (const s of wd.streaks) {
       const d = s.d;
-      const d0 = Math.max(0, d - (0.03 + d * 0.12) * s.l * (1 + wd.speedK * 1.5));
+      // cola hacia el primer plano (detrás del avance hacia el horizonte)
+      const d0 = Math.min(1.08, d + (0.03 + d * 0.12) * s.l * (1 + wd.speedK * 1.5));
       const x1 = vpx + Math.sin(s.a) * d * W * 1.25, y1 = hy + d * (H - hy) * 1.05;
       const x0 = vpx + Math.sin(s.a) * d0 * W * 1.25, y0 = hy + d0 * (H - hy) * 1.05;
-      ctx.strokeStyle = `rgba(242,214,164,${(0.04 + 0.26 * d) * (0.6 + wd.speedK * 0.6)})`;
+      const sa = (0.04 + 0.26 * d) * (0.6 + wd.speedK * 0.6);
+      // punta delantera (lado del horizonte) más marcada, cola que se desvanece hacia la cámara
+      const sg = ctx.createLinearGradient(x1, y1, x0, y0);
+      sg.addColorStop(0, `rgba(242,214,164,${sa})`);
+      sg.addColorStop(1, `rgba(242,214,164,${sa * 0.18})`);
+      ctx.strokeStyle = sg;
       ctx.lineWidth = 0.5 + 2.3 * d;
       ctx.beginPath();
       ctx.moveTo(x0, y0);
@@ -8856,7 +8881,7 @@
       ctx.lineWidth = 1.2;
       for (let i = 0; i < 9; i++) {
         const side = i & 1 ? 1 : -1;
-        const y = ((i * 131 + wd.t * 520) % H);
+        const y = (((i * 131 - wd.t * 520) % H) + H) % H;
         const x = W * 0.5 + side * (W * (0.30 + ((i * 37) % 20) / 100));
         ctx.beginPath();
         ctx.moveTo(x, y);
