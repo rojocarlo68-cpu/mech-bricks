@@ -6946,6 +6946,25 @@
     return dy + 0.235 * dh;
   }
 
+  // Base de las dunas lejanas en bg-level9.jpg ≈ 0.375 del alto de la imagen.
+  // El suelo de arena empieza un poco más abajo (0.405), así las bandas
+  // y rayitas se apagan antes de tocar dunas o cielo. Misma cuenta cover que el fondo.
+  const WD_SAND_TOP_FRAC = 0.405;
+  function wardenSandTopY() {
+    const iw = (bgImg && bgImg.naturalWidth) || 1152, ih = (bgImg && bgImg.naturalHeight) || 1712;
+    const sc = Math.max((W * 1.06) / iw, (H * 1.08) / ih);
+    const dh = ih * sc;
+    const dy = -(dh - H) * 0.15;
+    return dy + WD_SAND_TOP_FRAC * dh;
+  }
+  function wardenSandFade(y, sandTop) {
+    const span = Math.max(28, H * 0.055);
+    if (y <= sandTop) return 0;
+    const t = (y - sandTop) / span;
+    if (t >= 1) return 1;
+    return t * t * (3 - 2 * t);
+  }
+
   function isL10Drones() {
     return !!(level().boiler && wd && wd.phase === 'drones' && wd.drones);
   }
@@ -8523,15 +8542,27 @@
     ctx.fillStyle = g;
     ctx.fillRect(0, hy - H * 0.05, W, H * 0.11);
     // suelo que se aleja hacia el horizonte (vista desde la parte trasera del vehículo)
+    // Las bandas se desvanecen por debajo de la base de las dunas: nunca en dunas ni cielo.
     if (wd) {
       const N = 14, span = H - hy;
+      const sandTop = wardenSandTopY();
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, sandTop, W, Math.max(0, H - sandTop));
+      ctx.clip();
       for (let k = 0; k < N; k++) {
         const d = (((k / N) - wd.bandPhase) % 1 + 1) % 1;
         const y = hy + span * d * d;
         const th = 1 + d * d * span * 0.05;
-        ctx.fillStyle = (k & 1) ? `rgba(120,70,30,${0.05 + 0.10 * d})` : `rgba(255,225,170,${0.04 + 0.08 * d})`;
+        if (y + th <= sandTop) continue;
+        const fade = wardenSandFade(y + th * 0.5, sandTop);
+        if (fade <= 0.001) continue;
+        const aDark = (0.05 + 0.10 * d) * fade;
+        const aLite = (0.04 + 0.08 * d) * fade;
+        ctx.fillStyle = (k & 1) ? `rgba(120,70,30,${aDark})` : `rgba(255,225,170,${aLite})`;
         ctx.fillRect(0, y, W, th);
       }
+      ctx.restore();
     }
     // viñeta suave
     const v = ctx.createLinearGradient(0, 0, 0, H);
@@ -8917,7 +8948,11 @@
     else if (level().boiler) drawBoilerFrontFX();
     const hy = wd.horizonY || H * 0.25;
     const vpx = W * 0.5;
+    const sandTop = wardenSandTopY();
     ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, sandTop, W, Math.max(0, H - sandTop));
+    ctx.clip();
     ctx.lineCap = 'round';
     for (const s of wd.streaks) {
       const d = s.d;
@@ -8926,10 +8961,14 @@
       const x1 = vpx + Math.sin(s.a) * d * W * 1.25, y1 = hy + d * (H - hy) * 1.05;
       const x0 = vpx + Math.sin(s.a) * d0 * W * 1.25, y0 = hy + d0 * (H - hy) * 1.05;
       const sa = (0.04 + 0.26 * d) * (0.6 + wd.speedK * 0.6);
+      const f1 = wardenSandFade(y1, sandTop);
+      const f0 = wardenSandFade(y0, sandTop);
+      if (f1 <= 0.001 && f0 <= 0.001) continue;
       // punta delantera (lado del horizonte) más marcada, cola que se desvanece hacia la cámara
+      // y ambas se apagan al llegar a la base de las dunas
       const sg = ctx.createLinearGradient(x1, y1, x0, y0);
-      sg.addColorStop(0, `rgba(242,214,164,${sa})`);
-      sg.addColorStop(1, `rgba(242,214,164,${sa * 0.18})`);
+      sg.addColorStop(0, `rgba(242,214,164,${sa * f1})`);
+      sg.addColorStop(1, `rgba(242,214,164,${sa * 0.18 * f0})`);
       ctx.strokeStyle = sg;
       ctx.lineWidth = 0.5 + 2.3 * d;
       ctx.beginPath();
@@ -8939,19 +8978,23 @@
     }
     ctx.fillStyle = 'rgba(120,84,48,0.55)';
     for (const p of wd.dirt) {
+      const fade = wardenSandFade(p.y, sandTop);
+      if (fade <= 0.001) continue;
       const k = 1 - p.life / p.max;
-      ctx.globalAlpha = 0.25 + 0.5 * k;
+      ctx.globalAlpha = (0.25 + 0.5 * k) * fade;
       ctx.fillRect(p.x, p.y, p.r * 1.6, p.r);
     }
     ctx.globalAlpha = 1;
     // líneas de velocidad en los bordes al acelerar
     if (wd.speedK > 0.45) {
       const k = (wd.speedK - 0.45) / 0.55;
-      ctx.strokeStyle = `rgba(255,236,200,${0.10 * k})`;
       ctx.lineWidth = 1.2;
       for (let i = 0; i < 9; i++) {
         const side = i & 1 ? 1 : -1;
         const y = (((i * 131 - wd.t * 520) % H) + H) % H;
+        const fade = wardenSandFade(y, sandTop);
+        if (fade <= 0.001) continue;
+        ctx.strokeStyle = `rgba(255,236,200,${0.10 * k * fade})`;
         const x = W * 0.5 + side * (W * (0.30 + ((i * 37) % 20) / 100));
         ctx.beginPath();
         ctx.moveTo(x, y);
