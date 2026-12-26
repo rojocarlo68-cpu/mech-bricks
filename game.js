@@ -1266,7 +1266,10 @@
       return;
     }
     const t = br.hp / br.maxHp;
-    lctx.fillStyle = shade(br.color, 0.62 + 0.38 * t);
+    // Frente, fase de armadura restante: los lados pintan el color muestreado sin oscurecer.
+    // El sombreado 0.62 dejaba faldas y piernas grises en vez de blancas.
+    const l8RestFront = level().queenBoss && l8Phase === 'torso' && l8TorsoStage === 'armor' && l8Angle === 'front';
+    lctx.fillStyle = l8RestFront ? (br.color || '#ddd') : shade(br.color, 0.62 + 0.38 * t);
     if (br.panel && br.poly && br.poly.length >= 3) {
       lctx.beginPath();
       lctx.moveTo(br.poly[0].x, br.poly[0].y);
@@ -1280,9 +1283,11 @@
     }
     // Solape fuerte + fill opaco
     lctx.fillRect(lx - 0.55, ly - 0.55, br.w + 1.1, br.h + 1.1);
-    lctx.strokeStyle = shade(br.color, 0.4);
-    lctx.lineWidth = 0.9;
-    lctx.strokeRect(lx - 0.15, ly - 0.15, br.w + 0.3, br.h + 0.3);
+    if (!l8RestFront) {
+      lctx.strokeStyle = shade(br.color, 0.4);
+      lctx.lineWidth = 0.9;
+      lctx.strokeRect(lx - 0.15, ly - 0.15, br.w + 0.3, br.h + 0.3);
+    }
     if (br.maxHp >= 2) {
       lctx.strokeStyle = 'rgba(255,196,70,0.55)';
       lctx.lineWidth = 1;
@@ -3573,7 +3578,10 @@
         const udw = dw;
         const udh = pair.isSide ? dh : (uImg.naturalHeight * (dw / uImg.naturalWidth));
         out.udx = out.dx;
-        out.udy = pair.isSide ? out.dy : (out.dy + dh - udh);
+        // El endoesqueleto frontal viene en un lienzo más alto y, alineado por los pies,
+        // queda ~80 px (de 1365) por encima de la armadura. Bajarlo para que cráneo y pecho coincidan.
+        const frontUnderDrop = pair.isSide ? 0 : dh * (80 / 1365);
+        out.udy = (pair.isSide ? out.dy : (out.dy + dh - udh)) + frontUnderDrop;
         out.udw = udw;
         out.udh = udh;
       }
@@ -3581,22 +3589,94 @@
     return out;
   }
 
+  let l8UnderScratch = null;
+  let l8ArmorScratch = null;
+  function l8Scratch(which) {
+    const cw = Math.max(1, Math.floor(W * dpr));
+    const ch = Math.max(1, Math.floor(H * dpr));
+    let c = which === 'under' ? l8UnderScratch : l8ArmorScratch;
+    if (!c) {
+      c = document.createElement('canvas');
+      if (which === 'under') l8UnderScratch = c;
+      else l8ArmorScratch = c;
+    }
+    if (c.width !== cw || c.height !== ch) {
+      c.width = cw;
+      c.height = ch;
+    }
+    return c;
+  }
+
+  /** Endoesqueleto recortado a la silueta de la armadura: nada de metal asomando detrás. */
+  function l8UnderlayInsideArmor(q, outer, under) {
+    const c = l8Scratch('under');
+    const cctx = c.getContext('2d');
+    cctx.setTransform(1, 0, 0, 1, 0, 0);
+    cctx.clearRect(0, 0, c.width, c.height);
+    cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cctx.globalCompositeOperation = 'source-over';
+    cctx.drawImage(under, q.udx, q.udy, q.udw, q.udh);
+    cctx.globalCompositeOperation = 'destination-in';
+    cctx.drawImage(outer, q.dx, q.dy, q.dw, q.dh);
+    cctx.globalCompositeOperation = 'source-over';
+    return c;
+  }
+
   function drawL8QueenSpriteAt(q, outer, under, alphaOverride) {
     const torsoMode = !!q.torso;
     ctx.save();
     ctx.globalAlpha = alphaOverride != null ? alphaOverride : 1;
-    if (torsoMode && under && under.naturalWidth && q.udw) {
-      ctx.drawImage(under, q.udx, q.udy, q.udw, q.udh);
+    const clippedUnder = (torsoMode && under && under.naturalWidth && q.udw)
+      ? l8UnderlayInsideArmor(q, outer, under)
+      : null;
+    if (clippedUnder) {
+      ctx.drawImage(clippedUnder, 0, 0, W, H);
+      // De frente el sprite del torso no tiene casco: el cráneo queda fuera de esa silueta.
+      // Volver a pintar solo la franja de la cabeza del endoesqueleto.
+      if (!q.isSide) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(q.dx, q.dy - q.dh * 0.35, q.dw, q.dh * (0.35 + 0.16));
+        ctx.clip();
+        ctx.drawImage(under, q.udx, q.udy, q.udw, q.udh);
+        ctx.restore();
+      }
     }
     if (torsoMode) {
       // Cabeza ya destruida: recortar el casco coronado (también de frente) → cráneo del endoesqueleto
-      const headCut = q.isSide ? q.headClipFrac : 0.15;
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(q.dx, q.dy + q.dh * headCut, q.dw, q.dh * (1 - headCut));
-      ctx.clip();
-      ctx.drawImage(outer, q.dx, q.dy, q.dw, q.dh);
-      ctx.restore();
+      // De frente el sprite del torso ya empieza en los hombros (sin casco): no recortar el pecho.
+      const headCut = q.isSide ? q.headClipFrac : 0;
+      const chestStage = l8TorsoStage !== 'armor';
+      if (chestStage) {
+        // La armadura pintada es la capa visible. Solo se abre donde un ladrillo del pecho ya se rompió.
+        const ac = l8Scratch('armor');
+        const actx = ac.getContext('2d');
+        actx.setTransform(1, 0, 0, 1, 0, 0);
+        actx.clearRect(0, 0, ac.width, ac.height);
+        actx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        actx.save();
+        actx.beginPath();
+        actx.rect(q.dx, q.dy + q.dh * headCut, q.dw, q.dh * (1 - headCut));
+        actx.clip();
+        actx.drawImage(outer, q.dx, q.dy, q.dw, q.dh);
+        actx.restore();
+        actx.globalCompositeOperation = 'destination-out';
+        for (const br of bricks) {
+          if (br.alive && !br.falling && !br.settled) continue;
+          const bx = (br.baseX != null ? br.baseX : br.x) + (structureDX || 0);
+          const by = (br.baseY != null ? br.baseY : br.y) + (structureDY || 0);
+          actx.fillRect(bx - 0.6, by - 0.6, br.w + 1.2, br.h + 1.2);
+        }
+        actx.globalCompositeOperation = 'source-over';
+        ctx.drawImage(ac, 0, 0, W, H);
+      } else {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(q.dx, q.dy + q.dh * headCut, q.dw, q.dh * (1 - headCut));
+        ctx.clip();
+        ctx.drawImage(outer, q.dx, q.dy, q.dw, q.dh);
+        ctx.restore();
+      }
     } else {
       ctx.drawImage(outer, q.dx, q.dy, q.dw, q.dh);
     }
@@ -3608,19 +3688,9 @@
       ctx.drawImage(under, q.dx, q.dy, q.dw, q.dh);
       ctx.restore();
     }
-    if (torsoMode && under && under.naturalWidth && q.udw) {
-      ctx.save();
-      ctx.beginPath();
-      if (l8TorsoStage === 'armor') {
-        ctx.rect(q.dx, q.dy, q.dw, q.dh);
-      } else {
-        const v0 = q.isSide ? 0.15 : l8ChestV0;
-        const v1 = q.isSide ? 0.46 : l8ChestV1;
-        ctx.rect(q.dx, q.dy + q.dh * v0, q.dw, q.dh * (v1 - v0));
-      }
-      ctx.clip();
-      ctx.drawImage(under, q.udx, q.udy, q.udw, q.udh);
-      ctx.restore();
+    if (torsoMode && clippedUnder && l8TorsoStage === 'armor') {
+      // Fase de armadura restante: pecho/caja torácica descubiertos; los ladrillos restantes tapan lo demás.
+      ctx.drawImage(clippedUnder, 0, 0, W, H);
     }
     ctx.restore();
   }
@@ -4136,17 +4206,17 @@
 
   /** Prefer light / white / gold chest armor pixels; skip dark cable arms. */
   function avgCellChestArmor(ix, iy, cellSize) {
-    // Solo franja central (pecho/torso), no brazos de cables a los lados
+    // Pecho, hombros y parte alta de brazos: mismo alcance horizontal que los lados (0.22–0.78)
     const u = ((ix + 0.5) * cellSize) / Math.max(1, imgW);
-    if (u < 0.28 || u > 0.72) return null;
+    if (u < 0.22 || u > 0.78) return null;
     const c = avgCell(ix, iy, cellSize);
     if (!c) return null;
     const luma = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
-    const isGoldish = (c.r > 145 && c.g > 105 && c.b < c.r * 0.92 && (c.r + c.g) > c.b * 2.1);
-    const isLight = luma >= 125;
-    const isWhiteMetal = luma >= 155 && Math.abs(c.r - c.g) < 40 && Math.abs(c.g - c.b) < 45;
+    const isGoldish = (c.r > 140 && c.g > 100 && c.b < c.r * 0.95 && (c.r + c.g) > c.b * 2.0);
+    const isLight = luma >= 105;
+    const isWhiteMetal = luma >= 135 && Math.abs(c.r - c.g) < 50 && Math.abs(c.g - c.b) < 55;
     if (!(isLight || isGoldish || isWhiteMetal)) return null;
-    if (luma < 110 && !isGoldish) return null;
+    if (luma < 100 && !isGoldish) return null;
     return c;
   }
 
@@ -15101,4 +15171,7 @@
       console.error(err);
     }
   })();
+
+
+
 })();
