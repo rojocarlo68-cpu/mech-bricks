@@ -8988,6 +8988,11 @@
     placeBall(x, y, vx, vy) { launched = true; ball.x = x; ball.y = y; ball.vx = vx; ball.vy = vy; hint.classList.remove('show'); },
     ball() { return ball ? { x: ball.x, y: ball.y, vx: ball.vx, vy: ball.vy, r: ball.r } : null; },
     ballDepthScale(y) { return get3DBallDepthScale({ y: y != null ? y : ball.y, r: ball.r }); },
+    bombDepthScale(y, x) { return depthScaleAtY(y, x); },
+    bombExplosionDepthScale(y, x) { return bombExplosionDepthScale(y, x); },
+    playerBomb() { const b = playerBomb; return b ? { x: b.x, y: b.y, vx: b.vx, vy: b.vy, r: b.r, phase: b.phase, alive: b.alive, ds: depthScaleAtY(b.y, b.x, b.r) } : null; },
+    bombExplosions() { return bombExplosions.map((fx) => ({ x: fx.x, y: fx.y, r: fx.r, t: fx.t, ds: fx.ds })); },
+    setPlayerBomb(x, y, vx, vy) { playerBomb = { x, y, vx: vx || 0, vy: vy || 0, r: Math.max((ball && ball.r) ? ball.r * 1.15 : 8, 8), phase: 'fuse', t: 0, alive: true, l8Ghost: false }; launched = true; return true; },
     saState() {
       if (!sa) return null;
       let activeLive = 0, canonicalLive = 0;
@@ -9562,7 +9567,9 @@
     if (particles.length > 900) particles.splice(0, particles.length - 900);
   }
 
-  function spawnMetalSparks(x, y) {
+  function spawnMetalSparks(x, y, ds) {
+    // L9/L10: chispas de impacto de bomba según profundidad (1.0 si no se indica)
+    const k = (typeof ds === 'number' && ds > 0) ? ds : 1;
     const palette = [
       [255, 255, 245],
       [255, 230, 120],
@@ -9582,7 +9589,7 @@
         vy: Math.sin(ang) * sp - (2.5 + Math.random() * 2.5),
         life: 0.18 + Math.random() * 0.28,
         maxLife: 0.28 + Math.random() * 0.28,
-        size: 0.7 + Math.random() * 1.8,
+        size: (0.7 + Math.random() * 1.8) * k,
         r, g, b,
         spin: (Math.random() - 0.5) * 0.8,
         metal: true,
@@ -9634,6 +9641,8 @@
       rot: Math.random() * Math.PI * 2,
       rotVel: (Math.random() - 0.5) * 0.24,
       flipX: Math.random() < 0.5 ? 1 : -1,
+      // L9/L10: tamaño según profundidad del punto de detonación (1.0 en niveles 1–8)
+      ds: bombExplosionDepthScale(y, x),
     });
     if (bombExplosions.length > 18) bombExplosions.shift();
   }
@@ -9681,7 +9690,8 @@
       const u = t / fx.dur;
       // Gentle upward buoyancy drift during smoke phases
       const smokeU = Math.max(0, (t - 0.45) / (fx.dur - 0.45));
-      const cy = fx.y - smokeU * smokeU * Math.min(26, fx.r * 0.28);
+      const ds = fx.ds != null ? fx.ds : 1;
+      const cy = fx.y - smokeU * smokeU * Math.min(26, fx.r * 0.28) * ds;
       const rot = fx.rot + t * fx.rotVel;
 
       // Dynamic diameter scaled cleanly to blast radius R:
@@ -9706,7 +9716,7 @@
       if (t < 0.20) {
         const p = t / 0.20;
         const ringA = (1 - p) * (1 - p) * 0.85;
-        const ringR = fx.r * (0.30 + p * 0.92);
+        const ringR = fx.r * (0.30 + p * 0.92) * ds;
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         const g = ctx.createRadialGradient(fx.x, fx.y, 0, fx.x, fx.y, ringR * 0.95);
@@ -9718,7 +9728,7 @@
         ctx.arc(fx.x, fx.y, ringR * 0.95, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = `rgba(130, 235, 255, ${(ringA * 0.72).toFixed(3)})`;
-        ctx.lineWidth = Math.max(1.5, (1 - p) * 4.5);
+        ctx.lineWidth = Math.max(1.5, (1 - p) * 4.5 * ds);
         ctx.beginPath();
         ctx.arc(fx.x, fx.y, ringR, 0, Math.PI * 2);
         ctx.stroke();
@@ -9729,7 +9739,7 @@
       if (t >= 0.18 && t < 0.58) {
         const p = (t - 0.18) / 0.40;
         const bell = Math.sin(p * Math.PI);
-        const glowR = fx.r * (0.95 + 0.30 * p);
+        const glowR = fx.r * (0.95 + 0.30 * p) * ds;
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         const fg = ctx.createRadialGradient(fx.x, cy, 0, fx.x, cy, glowR);
@@ -9764,14 +9774,14 @@
         // During Fire->Smoke transition (seg 3 -> 4), let dense black smoke cleanly overtake the fireball
         const aCur = (seg === 3) ? (1 - blend * 0.92) : (1 - blend * 0.85);
         const aNext = blend;
-        drawCell(seg, diam, aCur, glowFor(seg), fx.x, cy, rot, fx.flipX);
+        drawCell(seg, diam * ds, aCur, glowFor(seg), fx.x, cy, rot, fx.flipX);
         if (aNext > 0.01) {
-          drawCell(next, diam * (1 + blend * 0.03), aNext, glowFor(next), fx.x, cy, rot, fx.flipX);
+          drawCell(next, diam * ds * (1 + blend * 0.03), aNext, glowFor(next), fx.x, cy, rot, fx.flipX);
         }
       } else {
         // Final frame 7: wispy smoke dissipating cleanly to alpha = 0
         const fadeOut = 1 - blend;
-        drawCell(7, diam, fadeOut * 0.92, 0, fx.x, cy, rot, fx.flipX);
+        drawCell(7, diam * ds, fadeOut * 0.92, 0, fx.x, cy, rot, fx.flipX);
       }
     }
   }
@@ -9787,21 +9797,22 @@
     }
     bumpCam(11);
     // Chispas metálicas en ráfagas (complementan la explosión de spritesheet sin taparla)
+    const fxk = bombExplosionDepthScale(y, x);
     for (let i = 0; i < 4; i++) {
-      spawnMetalSparks(x + (Math.random() - 0.5) * 28, y + (Math.random() - 0.5) * 18);
+      spawnMetalSparks(x + (Math.random() - 0.5) * 28 * fxk, y + (Math.random() - 0.5) * 18 * fxk, fxk);
     }
     // Embers / brasas rápidas
     for (let i = 0; i < 24; i++) {
       const ang = Math.random() * Math.PI * 2;
       const sp = 3.0 + Math.random() * 7.5;
       particles.push({
-        x: x + (Math.random() - 0.5) * 12,
-        y: y + (Math.random() - 0.5) * 8,
-        vx: Math.cos(ang) * sp,
-        vy: Math.sin(ang) * sp - (2 + Math.random() * 4),
+        x: x + (Math.random() - 0.5) * 12 * fxk,
+        y: y + (Math.random() - 0.5) * 8 * fxk,
+        vx: Math.cos(ang) * sp * fxk,
+        vy: (Math.sin(ang) * sp - (2 + Math.random() * 4)) * fxk,
         life: 0.45 + Math.random() * 0.65,
         maxLife: 0.7 + Math.random() * 0.65,
-        size: 1.4 + Math.random() * 2.8,
+        size: (1.4 + Math.random() * 2.8) * fxk,
         r: 255,
         g: 135 + ((Math.random() * 100) | 0),
         b: 25 + ((Math.random() * 45) | 0),
@@ -12477,6 +12488,27 @@
     return Math.max(BALL3D_MIN_FAR, Math.min(1, scale));
   }
 
+  // ── L9/L10: bombas con la misma profundidad 3D que la bola (solo visual) ──
+  // Misma fórmula y rango [0.32, 1.0]; en niveles 1–8 siempre devuelve 1.0.
+  // Las colisiones y el radio de daño siguen usando el tamaño normal.
+  function depthScaleAtY(y, x, r) {
+    if (y == null || !level().warden || !wd || !paddle) return 1;
+    return get3DBallDepthScale({
+      y: y,
+      x: x != null ? x : (ball ? ball.x : W * 0.5),
+      r: r != null ? r : (ball && ball.r ? ball.r : 9.8),
+    });
+  }
+  // La explosión sigue la perspectiva pero de forma suavizada (mín. ~0.62x)
+  // para que junto al enemigo lejano siga viéndose contundente.
+  const BOMB3D_FX_MIN = 0.62;
+  function bombExplosionDepthScale(y, x) {
+    const d = depthScaleAtY(y, x);
+    if (!(d < 1)) return 1;
+    const t = Math.max(0, Math.min(1, (d - BALL3D_MIN_FAR) / (1 - BALL3D_MIN_FAR)));
+    return Math.max(BOMB3D_FX_MIN, Math.min(1, BOMB3D_FX_MIN + (1 - BOMB3D_FX_MIN) * t));
+  }
+
   function drawBall() {
     const skinImg = activeBallSkinImg();
     if (activeBallSkin && skinImg) {
@@ -12705,19 +12737,21 @@
     const img = b.phase === 'armed'
       ? (bombPlayerArmedImg || bombPlayerImg || bombArmedImg)
       : (bombPlayerImg || bombImg);
-    const size = b.r * (b.phase === 'armed' ? 3.4 : 3.0);
+    // L9/L10: se encoge con la distancia igual que la bola (1.0 en niveles 1–8)
+    const ds = depthScaleAtY(b.y, b.x, b.r);
+    const size = b.r * (b.phase === 'armed' ? 3.4 : 3.0) * ds;
     if (img) {
       ctx.save();
       // shadowBlur congela móviles; nunca en L8 / ghost
       if (b.phase === 'armed' && !b.l8Ghost) {
         ctx.shadowColor = 'rgba(255,80,20,0.95)';
-        ctx.shadowBlur = 14;
+        ctx.shadowBlur = 14 * ds;
       }
       ctx.drawImage(img, b.x - size / 2, b.y - size / 2, size, size);
       ctx.restore();
     } else {
       ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r * 1.2, 0, Math.PI * 2);
+      ctx.arc(b.x, b.y, b.r * 1.2 * ds, 0, Math.PI * 2);
       ctx.fillStyle = b.phase === 'armed' ? '#ff4d00' : '#222';
       ctx.fill();
     }
@@ -12727,18 +12761,20 @@
     for (const b of bombs) {
       if (!b.alive) continue;
       const img = b.reflected ? (bombArmedImg || bombImg) : bombImg;
-      const size = b.r * 2.6;
+      // L9/L10: misma profundidad 3D que la bola (1.0 en niveles 1–8)
+      const ds = depthScaleAtY(b.y, b.x, b.r);
+      const size = b.r * 2.6 * ds;
       if (img) {
         ctx.save();
         if (b.reflected) {
           ctx.shadowColor = 'rgba(255,120,30,0.85)';
-          ctx.shadowBlur = 18;
+          ctx.shadowBlur = 18 * ds;
         }
         ctx.drawImage(img, b.x - size / 2, b.y - size / 2, size, size);
         ctx.restore();
       } else {
         ctx.beginPath();
-        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.arc(b.x, b.y, b.r * ds, 0, Math.PI * 2);
         ctx.fillStyle = b.reflected ? '#e85d04' : '#333';
         ctx.fill();
       }
