@@ -1006,7 +1006,7 @@
   let l8Move = null;
   let l8AnglePacks = null; // { mode, front, right, left, buildId }
   let l8DmgGrid = null;
-  const L8_DMG_N = 48;
+  const L8_DMG_N = 384; // rejilla fina en UV de imagen (sin dilatar el daño al girar)
   let l8AngleBuildSeq = 0;
 
   function createL8Move() {
@@ -1819,6 +1819,9 @@
    *  Con fly:true, el núcleo flotante = componente conexa más grande (sin exigir piso). */
   function recomputeSupport() {
     if (level().warden) { wardenRecompute(); return; }
+    // L8 torso (pecho / resto de armadura): la armadura va sujeta al cuerpo de la Reina,
+    // no es una torre: sin colapso por soporte ni derrumbe masivo al 50%.
+    if (level().queenBoss && l8Phase === 'torso' && !l8Skel) { maybeWin(); return; }
     if (level().spriteAnim && sa) { saRecomputeSupport(); return; }
     if (l8Skel) return;
     const n = bricks.length;
@@ -2043,6 +2046,18 @@
   }
 
   /** Live structure bricks still standing (not falling/settled rubble). */
+  // L8: la fase de torso termina solo cuando TODOS los ángulos están limpios
+  // (antes bastaba con vaciar el ángulo visible y los otros conservaban armadura).
+  function l8OtherAnglesHaveBricks() {
+    if (!level().queenBoss || l8Phase !== 'torso' || !l8AnglePacks) return false;
+    for (const a of ['front', 'left', 'right']) {
+      const P = l8AnglePacks[a];
+      if (!P || !P.bricks || P === structures[0]) continue;
+      for (const b of P.bricks) if (b.alive && !b.falling && !b.settled) return true;
+    }
+    return false;
+  }
+
   function countAliveStructureBricks() {
     let n = 0;
     if (structures.length) {
@@ -2409,9 +2424,11 @@
     }
     // L8 pecho limpio → resto de armadura blanca
     if (level().queenBoss && l8Phase === 'torso' && l8TorsoStage === 'chest') {
+      if (l8OtherAnglesHaveBricks()) return;
       beginL8ArmorRestPhase();
       return;
     }
+    if (level().queenBoss && l8Phase === 'torso' && l8TorsoStage === 'armor' && l8OtherAnglesHaveBricks()) return;
     // L6: wave 1 clear → finishOutro → l6PhaseTransition (camera + waves 2–3).
     // After wave 2+, wait for remaining pawn spawns before rook phase.
     // Rook phase: once towers are clear, always advance to chess (don't gate on spawn counter).
@@ -3571,10 +3588,12 @@
     if (torsoMode && under && under.naturalWidth && q.udw) {
       ctx.drawImage(under, q.udx, q.udy, q.udw, q.udh);
     }
-    if (torsoMode && q.isSide) {
+    if (torsoMode) {
+      // Cabeza ya destruida: recortar el casco coronado (también de frente) → cráneo del endoesqueleto
+      const headCut = q.isSide ? q.headClipFrac : 0.15;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(q.dx, q.dy + q.dh * q.headClipFrac, q.dw, q.dh * (1 - q.headClipFrac));
+      ctx.rect(q.dx, q.dy + q.dh * headCut, q.dw, q.dh * (1 - headCut));
       ctx.clip();
       ctx.drawImage(outer, q.dx, q.dy, q.dw, q.dh);
       ctx.restore();
@@ -4330,37 +4349,30 @@
     return { minX, maxX: Math.max(minX + 1, maxX), minY, maxY: Math.max(minY + 1, maxY) };
   }
 
+  // Daño entre ángulos en coordenadas UV de la imagen (l8u/l8v), NO en la caja
+  // envolvente de cada ángulo: la caja del frente en "resto de armadura" solo cubría
+  // la parte alta, así que el daño se estiraba y crecía en cada giro.
+  function l8BrickUVCenter(br) {
+    const uw = br.l8uw != null ? br.l8uw : 0;
+    const vh = br.l8vh != null ? br.l8vh : 0;
+    return [(br.l8u || 0) + uw * 0.5, (br.l8v || 0) + vh * 0.5];
+  }
+
   function stampL8DamageToGrid(S) {
     if (!S || !S.bricks || !l8DmgGrid) return;
-    const box = S.l8Box || (S.l8Box = computeL8StructureBox(S));
-    const bw = Math.max(1, box.maxX - box.minX);
-    const bh = Math.max(1, box.maxY - box.minY);
     const arr = S.bricks;
     for (let i = 0; i < arr.length; i++) {
       const br = arr[i];
-      if (br.alive) continue;
-      const u0 = Math.max(0, Math.min(0.999, (br.baseX - box.minX) / bw));
-      const u1 = Math.max(0, Math.min(0.999, (br.baseX + br.w - box.minX) / bw));
-      const v0 = Math.max(0, Math.min(0.999, (br.baseY - box.minY) / bh));
-      const v1 = Math.max(0, Math.min(0.999, (br.baseY + br.h - box.minY) / bh));
-      const gx0 = (u0 * L8_DMG_N) | 0;
-      const gx1 = (u1 * L8_DMG_N) | 0;
-      const gy0 = (v0 * L8_DMG_N) | 0;
-      const gy1 = (v1 * L8_DMG_N) | 0;
-      for (let gy = gy0; gy <= gy1; gy++) {
-        const rowOff = gy * L8_DMG_N;
-        for (let gx = gx0; gx <= gx1; gx++) {
-          l8DmgGrid[rowOff + gx] = 1;
-        }
-      }
+      if (br.alive && !br.falling) continue;
+      const c = l8BrickUVCenter(br);
+      const gx = Math.max(0, Math.min(L8_DMG_N - 1, (c[0] * L8_DMG_N) | 0));
+      const gy = Math.max(0, Math.min(L8_DMG_N - 1, (c[1] * L8_DMG_N) | 0));
+      l8DmgGrid[gy * L8_DMG_N + gx] = 1;
     }
   }
 
   function applyL8DamageGridToStructure(S) {
     if (!S || !S.bricks || !l8DmgGrid) return 0;
-    const box = S.l8Box || (S.l8Box = computeL8StructureBox(S));
-    const bw = Math.max(1, box.maxX - box.minX);
-    const bh = Math.max(1, box.maxY - box.minY);
     const arr = S.bricks;
     const g = S.grid;
     const scols = S.cols || 1;
@@ -4368,17 +4380,16 @@
     for (let i = 0; i < arr.length; i++) {
       const br = arr[i];
       if (!br.alive) continue;
-      const cx = br.baseX + br.w * 0.5;
-      const cy = br.baseY + br.h * 0.5;
-      const gx = Math.max(0, Math.min(L8_DMG_N - 1, (((cx - box.minX) / bw) * L8_DMG_N) | 0));
-      const gy = Math.max(0, Math.min(L8_DMG_N - 1, (((cy - box.minY) / bh) * L8_DMG_N) | 0));
+      const c = l8BrickUVCenter(br);
+      const gx = Math.max(0, Math.min(L8_DMG_N - 1, (c[0] * L8_DMG_N) | 0));
+      const gy = Math.max(0, Math.min(L8_DMG_N - 1, (c[1] * L8_DMG_N) | 0));
       if (l8DmgGrid[gy * L8_DMG_N + gx]) {
         br.alive = false;
         br.falling = false;
         br.settled = false;
         if (g && br.iy != null && br.ix != null) {
-          const spanX = br.spanX || 1;
-          const spanY = br.spanY || 1;
+          const spanX = br.spanX || br.cw || 1;
+          const spanY = br.spanY || br.ch || 1;
           for (let dy = 0; dy < spanY; dy++) {
             for (let dx = 0; dx < spanX; dx++) {
               const gi = (br.iy + dy) * scols + (br.ix + dx);
@@ -4397,7 +4408,7 @@
         const br = arr[i];
         if (!br.alive || br.falling || br.settled) continue;
         lctx.fillStyle = br.color;
-        lctx.fillRect(br.baseX - 0.35, br.baseY - 0.35, br.w + 0.7, br.h + 0.7);
+        lctx.fillRect(br.baseX - 0.55, br.baseY - 0.55, br.w + 1.1, br.h + 1.1);
       }
     }
     return killed;
@@ -4447,6 +4458,8 @@
       } else {
         if (v < 0.142) return null;
         if (u < 0.03 || u > 0.97) return null;
+        // Pecho ya roto: caja torácica lateral descubierta
+        if (v <= 0.42 && u >= 0.36 && u <= 0.66) return null;
       }
       return { r: cr, g: cg, b: cb };
     }
@@ -4752,10 +4765,12 @@
   /** Armadura blanca restante (vestido completo; sin merge agresivo). */
   function avgCellRestArmor(ix, iy, cellSize) {
     const v = ((iy + 0.5) * cellSize) / Math.max(1, imgH);
-    // Outer no tiene cabeza; evitar franja vacía superior
-    if (v < 0.06) return null;
+    // Cabeza ya rota: nada de ladrillos sobre el cráneo
+    if (v < 0.15) return null;
     const u = ((ix + 0.5) * cellSize) / Math.max(1, imgW);
     if (u < 0.03 || u > 0.97) return null;
+    // Pecho ya roto en la fase anterior: caja torácica descubierta (hombros/brazos sí cuentan)
+    if (v >= 0.15 && v <= 0.46 && u >= 0.34 && u <= 0.66) return null;
     const c = avgCell(ix, iy, cellSize);
     if (!c) return null;
     const luma = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
@@ -4846,27 +4861,24 @@
       originY = oy;
       fitScale = fit;
 
-      // Objetivo ≥7000 ladrillos chicos (sin merge que los “censura” a ~200)
-      const ARMOR_MIN = 7000;
+      // Elegir la celda más chica cuyo TOTAL quepa bajo el tope. Antes se cortaba el
+      // conteo al llegar al tope y se generaba de arriba hacia abajo, así que el tope
+      // se alcanzaba en el tercio superior y faldas/piernas quedaban sin ladrillos.
       const ARMOR_CAP = 7800;
-      let localCell = 2;
+      let localCell = 8;
       let bestN = 0;
-      for (let c = 3; c >= 1; c--) {
+      for (let c = 3; c <= 10; c++) {
         const ccols = Math.ceil(imgW / c);
         const crows = Math.ceil(imgH / c);
         let n = 0;
         for (let iy = 0; iy < crows; iy++) {
           for (let ix = 0; ix < ccols; ix++) {
-            if (avgCellRestArmor(ix, iy, c)) {
-              n++;
-              if (n >= ARMOR_CAP) break;
-            }
+            if (avgCellRestArmor(ix, iy, c)) n++;
           }
-          if (n >= ARMOR_CAP) break;
         }
         localCell = c;
         bestN = n;
-        if (n >= ARMOR_MIN) break;
+        if (n <= ARMOR_CAP) break;
       }
       console.log('[l8-armor] cell', localCell, 'estBricks', bestN);
 
@@ -10742,19 +10754,11 @@
       let live = 0;
       for (const b of bricks) if (b.alive && !b.falling && !b.settled) live++;
       const start = structureStartCount || l8TorsoStartCount || 1;
-      if (live > 0 && live <= start * 0.40) {
-        for (const b of bricks) {
-          if (!b.alive) continue;
-          b.alive = false;
-          b.falling = false;
-          b.settled = false;
-        }
-        live = 0;
-      }
+      // Sin auto-limpieza al 40%: hay que romper toda la armadura restante.
       rebuildBrickLayerAlive();
       refreshTotalStructureCount();
       updateHud();
-      if (live <= 0) setTimeout(() => beginL8FinaleCinematic(), 40);
+      if (live <= 0 && !l8SpawnBusy && bricks.length > 0 && !l8OtherAnglesHaveBricks()) setTimeout(() => beginL8FinaleCinematic(), 40);
       else maybeWin();
     } else {
       drawBrickToLayer(br);
@@ -10876,14 +10880,7 @@
         let live = 0;
         for (const br of bricks) if (br.alive && !br.falling && !br.settled) live++;
         const start = structureStartCount || l8TorsoStartCount || 1;
-        if (live > 0 && live <= start * 0.55) {
-          for (const br of bricks) {
-            if (!br.alive) continue;
-            br.alive = false;
-            br.falling = false;
-            br.settled = false;
-          }
-        }
+        // Sin auto-limpieza al 55% restante por explosión.
         rebuildBrickLayerAlive();
       }
       return hit;
@@ -12676,7 +12673,7 @@
         b.alive = false;
         playerBomb = null;
         if (level().queenBoss && l8Phase === 'torso') {
-          detonateArmorBombFast(bx, by, R);
+          detonateL8BossBombLight(bx, by, R);
         } else {
           // hands / head (y cualquier ghost no-torso)
           detonateL8BossBombLight(bx, by, R);
@@ -12707,7 +12704,7 @@
       const bx = b.x, by = b.y;
       const R = EXPLODE_R * 2.05;
       if (level().queenBoss && l8Phase === 'torso') {
-        detonateArmorBombFast(bx, by, R * 1.05);
+        detonateL8BossBombLight(bx, by, R);
       } else if (level().queenBoss && (l8Phase === 'hands' || l8Phase === 'head')) {
         detonateL8BossBombLight(bx, by, R);
       } else {
