@@ -1920,6 +1920,8 @@
       const br = bricks[i];
       if (!br.alive || br.falling || br.settled) continue;
       if (supported[i]) continue;
+      // L8 cabeza: la cara va sujeta al casco; sin desprendimiento por soporte (solo se rompe lo golpeado)
+      if (level().queenBoss && l8Phase === 'head') continue;
       // L7: lower core stays solid until upper shield is fully gone
       if (lowerLocked && br.layer === 'lower') continue;
       clearBrickGrid(br, i);
@@ -1988,10 +1990,10 @@
       collapseLayer('upper', ds.upper || 0);
     } else if (localCount > 0 && structureStartCount > 0 && !(level().queenBoss && l8Phase === 'hands')) {
       // L8 manos: sin colapso 50% por mano; se usa el 35% combinado (l8HandsCheckAuto)
-      // L8 cabeza: colapsa al ≤60% restante (40% destruido) en vez de 50% para bajar dureza
+      // L8 cabeza: sin derrumbe masivo; la fase termina al quedar ~15% (l8HeadCheckAuto)
       const isL8HeadPhase = !!(level().queenBoss && l8Phase === 'head');
-      const collapseAt = isL8ArmorRest() ? 0.256 : (isL8HeadPhase ? 0.60 : 0.50);
-      if (localCount <= structureStartCount * collapseAt) collapseLayer(null, structureStartCount, collapseAt);
+      const collapseAt = isL8ArmorRest() ? 0.256 : 0.50;
+      if (!isL8HeadPhase && localCount <= structureStartCount * collapseAt) collapseLayer(null, structureStartCount, collapseAt);
     }
     localCount = 0;
     for (let i = 0; i < n; i++) {
@@ -2373,6 +2375,29 @@
   function l8HandsActive() {
     return !!(level().queenBoss && l8Phase === 'hands' && !l8Intro && l8HandsSpawned >= 2 && structures.length >= 2);
   }
+  const L8_HEAD_AUTO_AT = 0.15;
+  /** Cabeza: ≤15% restante del ángulo actual → los restos del casco se desmoronan y pasa al torso.
+   *  Antes: colapso masivo al 60% restante y, al girar a un perfil (menos ladrillos que el frente),
+   *  live del perfil contra el total del frente daba ≥70% "destruido" y saltaba a torso con la cara casi intacta. */
+  function l8HeadCheckAuto() {
+    if (!level().queenBoss || l8Phase !== 'head' || l8SpawnBusy || won || gameOver) return false;
+    const start = structureStartCount || 0;
+    if (!(start > 0)) return false;
+    let live = 0;
+    for (const br of bricks) if (br.alive && !br.falling && !br.settled) live++;
+    if (live <= 0 || live > start * L8_HEAD_AUTO_AT) return false;
+    for (const br of bricks) {
+      if (!br.alive || br.falling || br.settled) continue;
+      br.alive = false;
+      br.falling = false;
+      br.settled = false;
+    }
+    try { rebuildBrickLayerAlive(); } catch (_) {}
+    structureCount = 0;
+    if (structures[0]) structures[0].structureCount = 0;
+    beginL8TorsoPhase();
+    return true;
+  }
   /** ≤35% combinado → las manos se desmoronan y se pasa a la cabeza (sin esperar escombros). */
   function l8HandsCheckAuto() {
     if (!l8HandsActive() || l8HandsAutoDone || won || gameOver) return false;
@@ -2414,6 +2439,8 @@
     if (live > 0) {
       // L8 manos: ≤35% combinado (ambas manos) → se destruyen y pasa a cabeza
       if (l8HandsCheckAuto()) return;
+      // L8 cabeza: ≤15% restante → se desmorona lo poco que queda y pasa a torso
+      if (l8HeadCheckAuto()) return;
       // Torso: if ≤50% remaining, keep playing until cleared (no early win)
       return;
     }
@@ -4428,31 +4455,86 @@
     return [(br.l8u || 0) + uw * 0.5, (br.l8v || 0) + vh * 0.5];
   }
 
+  /** Cabeza: cada ángulo tiene la cara en otra zona UV de su imagen (frente u≈0.38–0.59,
+   *  izq u≈0.38–0.54, der u≈0.46–0.66) y distinta resolución. Mapear por UV absoluta
+   *  desplazaba/escalaba el daño y al volver al frente borraba casi toda la cara.
+   *  En cabeza se usan coordenadas normalizadas a la caja UV de la cabeza de cada ángulo. */
+  function l8HeadUVBox(S) {
+    if (S.l8HeadUVBox) return S.l8HeadUVBox;
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const br of S.bricks) {
+      const c = l8BrickUVCenter(br);
+      if (c[0] < u0) u0 = c[0];
+      if (c[0] > u1) u1 = c[0];
+      if (c[1] < v0) v0 = c[1];
+      if (c[1] > v1) v1 = c[1];
+    }
+    if (!(u1 > u0) || !(v1 > v0)) return null;
+    S.l8HeadUVBox = { u0, u1, v0, v1 };
+    return S.l8HeadUVBox;
+  }
+  function l8DamageGridCell(S, br) {
+    const c = l8BrickUVCenter(br);
+    let u = c[0], v = c[1];
+    if (l8Phase === 'head' && S && S.bricks && S.bricks.length) {
+      const b = l8HeadUVBox(S);
+      if (b) {
+        u = (u - b.u0) / (b.u1 - b.u0);
+        v = (v - b.v0) / (b.v1 - b.v0);
+      }
+    }
+    return [
+      Math.max(0, Math.min(L8_DMG_N - 1, (u * L8_DMG_N) | 0)),
+      Math.max(0, Math.min(L8_DMG_N - 1, (v * L8_DMG_N) | 0)),
+    ];
+  }
+
   function stampL8DamageToGrid(S) {
     if (!S || !S.bricks || !l8DmgGrid) return;
     const arr = S.bricks;
     for (let i = 0; i < arr.length; i++) {
       const br = arr[i];
       if (br.alive && !br.falling) continue;
-      const c = l8BrickUVCenter(br);
-      const gx = Math.max(0, Math.min(L8_DMG_N - 1, (c[0] * L8_DMG_N) | 0));
-      const gy = Math.max(0, Math.min(L8_DMG_N - 1, (c[1] * L8_DMG_N) | 0));
+      const c = l8DamageGridCell(S, br);
+      const gx = c[0], gy = c[1];
       l8DmgGrid[gy * L8_DMG_N + gx] = 1;
+      if (l8Phase === 'head') {
+        // Marcar toda la huella UV del ladrillo (los fusionados son 2x1..4x2), si no el daño casi no pasa de un ángulo a otro
+        const b = l8HeadUVBox(S);
+        if (b) {
+          const hu = ((br.l8uw || 0) / (b.u1 - b.u0)) * 0.5;
+          const hv = ((br.l8vh || 0) / (b.v1 - b.v0)) * 0.5;
+          const c = l8BrickUVCenter(br);
+          const nu = (c[0] - b.u0) / (b.u1 - b.u0), nv = (c[1] - b.v0) / (b.v1 - b.v0);
+          const x0 = Math.max(0, Math.floor((nu - hu) * L8_DMG_N)), x1 = Math.min(L8_DMG_N - 1, Math.floor((nu + hu) * L8_DMG_N));
+          const y0 = Math.max(0, Math.floor((nv - hv) * L8_DMG_N)), y1 = Math.min(L8_DMG_N - 1, Math.floor((nv + hv) * L8_DMG_N));
+          for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) l8DmgGrid[y * L8_DMG_N + x] = 1;
+        }
+      }
     }
   }
 
-  function applyL8DamageGridToStructure(S) {
+  function applyL8DamageGridToStructure(S, minRemainFrac) {
     if (!S || !S.bricks || !l8DmgGrid) return 0;
     const arr = S.bricks;
+    // Cabeza: el daño transferido nunca deja al ángulo destino con menos % restante que el ángulo origen
+    // (evita que girar vaya acumulando daño hasta terminar la fase antes de tiempo).
+    let capKills = Infinity;
+    if (minRemainFrac != null && minRemainFrac >= 0) {
+      let liveNow = 0;
+      for (const b of arr) if (b.alive && !b.falling && !b.settled) liveNow++;
+      capKills = Math.max(0, liveNow - Math.ceil(arr.length * minRemainFrac));
+    }
     const g = S.grid;
     const scols = S.cols || 1;
     let killed = 0;
     for (let i = 0; i < arr.length; i++) {
       const br = arr[i];
       if (!br.alive) continue;
-      const c = l8BrickUVCenter(br);
-      const gx = Math.max(0, Math.min(L8_DMG_N - 1, (c[0] * L8_DMG_N) | 0));
-      const gy = Math.max(0, Math.min(L8_DMG_N - 1, (c[1] * L8_DMG_N) | 0));
+      if (killed >= capKills) break;
+      const c = l8DamageGridCell(S, br);
+      const gx = c[0];
+      const gy = c[1];
       if (l8DmgGrid[gy * L8_DMG_N + gx]) {
         br.alive = false;
         br.falling = false;
@@ -4692,7 +4774,13 @@
       return;
     }
     stampL8DamageToGrid(curS);
-    applyL8DamageGridToStructure(nextS);
+    if (l8Phase === 'head') {
+      let srcLive = 0;
+      for (const b of curS.bricks) if (b.alive && !b.falling && !b.settled) srcLive++;
+      applyL8DamageGridToStructure(nextS, srcLive / Math.max(1, curS.bricks.length));
+    } else {
+      applyL8DamageGridToStructure(nextS);
+    }
     l8Angle = newAngle;
     structures[0] = nextS;
     applyStructure(nextS);
@@ -5262,16 +5350,9 @@
     if (!level().queenBoss) return;
     if (won || gameOver || outro || l8SpawnBusy) return;
 
-    // HEAD: brief diagonal lasers → at ≥70% destroy begin torso (not forever-stop)
+    // HEAD: brief diagonal lasers → al quedar ≤15% de la cara (del ángulo actual) pasa a torso
     if (l8Phase === 'head') {
-      if (!l8LasersDone && l8HeadStartCount > 0) {
-        const live = countAliveStructureBricks();
-        const destroyed = l8HeadStartCount - live;
-        if (destroyed / l8HeadStartCount >= 0.70) {
-          beginL8TorsoPhase();
-          return;
-        }
-      }
+      if (l8HeadCheckAuto()) return;
 
       for (const L of l8Lasers) {
         if (L.eyeIdx != null) {
@@ -15414,6 +15495,7 @@
       console.error(err);
     }
   })();
+
 
 
 
