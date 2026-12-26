@@ -7099,7 +7099,7 @@
       for (const D of wd.drones) {
         const live = droneStanding(D);
         D.live = live;
-        if (!D.collapsed && live > 0 && live <= D.start * 0.50) {
+        if (!D.collapsed && live <= D.start * 0.50) {
           droneCollapse(D);
         }
         if (D.collapsed) {
@@ -7112,8 +7112,9 @@
       wd.live = totalLive;
       structureCount = totalLive;
       updateHud();
-      if (allCollapsed && totalLive === 0) {
+      if (allCollapsed && totalLive === 0 && wd.drones.length > 0) {
         wd.collapsed = true;
+        wd.l10DroneSpawnStopped = true;
         maybeWin();
       }
       return;
@@ -7998,6 +7999,121 @@
     }
   }
 
+  function makeL10Drone(cfg) {
+    const pack = droneBuildCanon();
+    const D = {
+      id: cfg.id,
+      vis: pack.vis, col: pack.col, layers: pack.layers, idByKey: pack.idByKey,
+      bricks: pack.list,
+      grid: new Int32Array(DRONE_C * DRONE_R).fill(-1),
+      start: pack.list.length,
+      live: pack.list.length,
+      collapsed: false,
+      visible: true,
+      cur: cfg.frame != null ? cfg.frame : (cfg.id === 0 ? 1 : 2),
+      active: cfg.frame != null ? cfg.frame : (cfg.id === 0 ? 1 : 2),
+      blend: null,
+      placedKey: '',
+      gridDirty: true,
+      x: cfg.x,
+      s: cfg.s,
+      vx: 0,
+      vs: 0,
+      targetX: cfg.targetX,
+      targetS: cfg.targetS,
+      patrolT: 1.2 + Math.random() * 1.2,
+      bobPhase: cfg.bobPhase,
+      fireState: 'move',
+      fireCd: cfg.fireCd,
+      chargeT: 0,
+      chargeDur: 1.0,
+      forcedFrame: null,
+      entering: false,
+      enterT: 0,
+      enterDur: 1.9,
+      enterFromX: cfg.x,
+      enterToX: cfg.x,
+      enterFromS: cfg.s,
+      enterToS: cfg.s,
+      alpha: 1,
+      mechW: 1, mechH: 1, baseY: H * 0.3, cy: H * 0.25,
+      originX: -1e5, originY: -1e5, cellScreen: 1,
+    };
+    for (const b of D.bricks) b._drone = D;
+    dronePlace(D);
+    return D;
+  }
+
+  const L10_DRONE_REINFORCE_EVERY = 30;
+
+  function l10DroneAliveCount() {
+    if (!wd || !wd.drones) return 0;
+    let n = 0;
+    for (const D of wd.drones) if (!D.collapsed && droneStanding(D) > 0) n++;
+    return n;
+  }
+
+  /** Elige el carril horizontal más libre respecto a los drones vivos. */
+  function l10DroneFreeLaneX() {
+    const lanes = [0.50, 0.20, 0.80, 0.36, 0.64, 0.28, 0.72];
+    let best = lanes[0], bestScore = -1;
+    for (const c of lanes) {
+      const x = W * c;
+      let nearest = Infinity;
+      for (const D of wd.drones) {
+        if (D.collapsed) continue;
+        nearest = Math.min(nearest, Math.abs(D.x - x) / Math.max(1, W));
+      }
+      if (nearest > bestScore) { bestScore = nearest; best = c; }
+    }
+    return W * best;
+  }
+
+  /** Refuerzo: un dron VTOL nuevo entra volando desde el horizonte lejano. */
+  function spawnL10ReinforcementDrone() {
+    if (!isL10Drones()) return null;
+    const id = wd.drones.length;
+    const laneX = l10DroneFreeLaneX();
+    const fromLeft = laneX < W * 0.5 ? true : (laneX > W * 0.5 ? false : Math.random() < 0.5);
+    const D = makeL10Drone({
+      id,
+      frame: 0,
+      x: W * 0.5 + (fromLeft ? -1 : 1) * W * 0.06,
+      s: DRONE_S_FAR,
+      targetX: laneX,
+      targetS: 0.52 + Math.random() * 0.12,
+      bobPhase: Math.random() * Math.PI * 2,
+      fireCd: 2.6 + Math.random() * 1.4,
+    });
+    D.entering = true;
+    D.enterT = 0;
+    D.enterDur = 1.9;
+    D.enterFromX = D.x;
+    D.enterToX = laneX;
+    D.enterFromS = DRONE_S_FAR;
+    D.enterToS = D.targetS;
+    D.alpha = 0;
+    D.patrolT = 2.2 + Math.random() * 1.0;
+    dronePlace(D);
+    for (const b of D.bricks) bricks.push(b);
+    wd.drones.push(D);
+    wd.start = (wd.start || 0) + D.start;
+    structureStartCount = (structureStartCount || 0) + D.start;
+    wd.l10DroneReinforcements = (wd.l10DroneReinforcements || 0) + 1;
+    window.__hudBrickDirty = true;
+    wardenRecompute();
+
+    hint.classList.add('show');
+    hint.innerHTML = '<strong>¡Refuerzo! Nuevo dron en camino</strong><span>Destruye todos los drones para pasar el nivel</span>';
+    clearTimeout(window.__hintHide);
+    window.__hintHide = setTimeout(() => {
+      if (launched && !gameOver && !paused) hint.classList.remove('show');
+    }, 2800);
+    bumpCam(3);
+    spawnDust(D.x, D.baseY - D.mechH * 0.5, 'rgb(235,195,120)', 18, { spread: 2.2, up: 1.2, big: true, long: true, jitter: 30 });
+    return D;
+  }
+
   function beginL10DronesPhase(fromBoot) {
     if (!wd || !l10DroneFrameCache) return;
     wd.phase = 'drones';
@@ -8010,6 +8126,9 @@
     wd.droneOrbs = [];
     wd.orbParticles = [];
     wd.drones = [];
+    wd.l10DroneSpawnTimer = 0;
+    wd.l10DroneSpawnStopped = false;
+    wd.l10DroneReinforcements = 0;
 
     const configs = [
       { id: 0, x: W * 0.27, s: 0.32, targetX: W * 0.26, targetS: 0.56, bobPhase: 0,   fireCd: 2.3 + Math.random() * 1.1 },
@@ -8018,42 +8137,8 @@
     const allBricks = [];
     let totalStart = 0;
     for (const cfg of configs) {
-      const pack = droneBuildCanon();
-      const D = {
-        id: cfg.id,
-        vis: pack.vis, col: pack.col, layers: pack.layers, idByKey: pack.idByKey,
-        bricks: pack.list,
-        grid: new Int32Array(DRONE_C * DRONE_R).fill(-1),
-        start: pack.list.length,
-        live: pack.list.length,
-        collapsed: false,
-        visible: true,
-        cur: cfg.id === 0 ? 1 : 2,
-        active: cfg.id === 0 ? 1 : 2,
-        blend: null,
-        placedKey: '',
-        gridDirty: true,
-        x: cfg.x,
-        s: cfg.s,
-        vx: 0,
-        vs: 0,
-        targetX: cfg.targetX,
-        targetS: cfg.targetS,
-        patrolT: 1.2 + Math.random() * 1.2,
-        bobPhase: cfg.bobPhase,
-        fireState: 'move',
-        fireCd: cfg.fireCd,
-        chargeT: 0,
-        chargeDur: 1.0,
-        forcedFrame: null,
-        mechW: 1, mechH: 1, baseY: H * 0.3, cy: H * 0.25,
-        originX: -1e5, originY: -1e5, cellScreen: 1,
-      };
-      for (const b of D.bricks) {
-        b._drone = D;
-        allBricks.push(b);
-      }
-      dronePlace(D);
+      const D = makeL10Drone(cfg);
+      for (const b of D.bricks) allBricks.push(b);
       wd.drones.push(D);
       totalStart += D.start;
     }
@@ -8094,6 +8179,17 @@
     wardenCamUpdate(dt);
     wardenDustUpdate(dt);
 
+    // Refuerzos: un dron nuevo cada 30 s de juego activo mientras quede algún dron vivo
+    if (l10DroneAliveCount() === 0 || won || gameOver || outro) {
+      wd.l10DroneSpawnStopped = true;
+    } else if (!wd.l10DroneSpawnStopped && !paused) {
+      wd.l10DroneSpawnTimer = (wd.l10DroneSpawnTimer || 0) + dt;
+      if (wd.l10DroneSpawnTimer >= L10_DRONE_REINFORCE_EVERY) {
+        wd.l10DroneSpawnTimer -= L10_DRONE_REINFORCE_EVERY;
+        spawnL10ReinforcementDrone();
+      }
+    }
+
     const deadzone = W * 0.11;
     const center = W * 0.5;
     const padY = paddle ? paddle.y : H - 48;
@@ -8105,6 +8201,41 @@
       if (D.blend) {
         D.blend.t += dt;
         if (D.blend.t >= D.blend.dur) D.blend = null;
+      }
+
+      if (D.entering) {
+        D.enterT += dt;
+        const u = Math.max(0, Math.min(1, D.enterT / D.enterDur));
+        const e = u * u * (3 - 2 * u);
+        D.x = D.enterFromX + (D.enterToX - D.enterFromX) * e;
+        D.s = D.enterFromS + (D.enterToS - D.enterFromS) * e;
+        D.alpha = Math.min(1, u / 0.35);
+        // Se aparta de drones vivos mientras entra para no encimarse
+        for (let j = 0; j < wd.drones.length; j++) {
+          const other = wd.drones[j];
+          if (j === idx || !other || other.collapsed) continue;
+          const sepX = D.x - other.x;
+          const minSep = (D.mechW + other.mechW) * 0.5 + 18;
+          if (Math.abs(sepX) < minSep && u > 0.35) {
+            let dir = sepX >= 0 ? 1 : -1;
+            if (Math.abs(sepX) < 1) dir = D.enterToX >= other.x ? 1 : -1;
+            D.x += dir * (minSep - Math.abs(sepX)) * Math.min(1, dt * 6);
+          }
+        }
+        if (D.forcedFrame == null) {
+          let want = 0;
+          if (D.x < center - deadzone) want = 1;
+          else if (D.x > center + deadzone) want = 2;
+          droneSetFrame(D, want, 0.10);
+        }
+        if (u >= 1) {
+          D.entering = false;
+          D.alpha = 1;
+          D.targetX = D.x;
+          D.vx = 0; D.vs = 0;
+        }
+        dronePlace(D);
+        continue;
       }
 
       if (D.fireState === 'charge') {
@@ -8133,7 +8264,7 @@
         if (D.patrolT <= 0) {
           D.patrolT = 1.4 + Math.random() * 1.6;
           const margin = Math.max(52, W * 0.14);
-          const bias = idx === 0 ? 0.36 : 0.64;
+          const bias = idx === 0 ? 0.36 : (idx === 1 ? 0.64 : [0.50, 0.20, 0.80, 0.34, 0.66][(idx - 2) % 5]);
           D.targetX = Math.max(margin, Math.min(W - margin, W * (bias + (Math.random() - 0.5) * 0.55)));
           D.targetS = DRONE_S_FAR + 0.06 + Math.random() * (DRONE_S_NEAR - DRONE_S_FAR - 0.12);
         }
@@ -8161,13 +8292,22 @@
           }
         }
 
-        const other = wd.drones[1 - idx];
-        if (other && !other.collapsed) {
+        for (let j = 0; j < wd.drones.length; j++) {
+          if (j === idx) continue;
+          const other = wd.drones[j];
+          if (!other || other.collapsed) continue;
           const sepX = D.x - other.x;
           const minSep = (D.mechW + other.mechW) * 0.56 + 24;
           if (Math.abs(sepX) < minSep) {
-            const push = (1 - Math.abs(sepX) / minSep) * 320;
-            ax += (sepX >= 0 ? 1 : -1) * push;
+            const push = (1 - Math.abs(sepX) / minSep) * (wd.drones.length > 2 ? 620 : 320);
+            let dir = sepX >= 0 ? 1 : -1;
+            if (Math.abs(sepX) < 1) dir = idx < j ? -1 : 1;
+            ax += dir * push;
+          }
+          // También separa en profundidad si están casi en la misma línea
+          const sepS = D.s - other.s;
+          if (Math.abs(sepX) < minSep * 0.7 && Math.abs(sepS) < 0.10) {
+            as += (sepS >= 0 ? 1 : -1) * 0.35;
           }
         }
 
@@ -8211,6 +8351,36 @@
           a: 0.28 + Math.random() * 0.2,
           front: false,
         });
+      }
+    }
+
+    // Con refuerzos (3+ drones) se corrigen encimados residuales separándolos suavemente
+    if (wd.drones.length > 2) {
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < wd.drones.length; i++) {
+          const A = wd.drones[i];
+          if (A.collapsed) continue;
+          for (let j = i + 1; j < wd.drones.length; j++) {
+            const B = wd.drones[j];
+            if (B.collapsed) continue;
+            const minSep = (A.mechW + B.mechW) * 0.50 + 10;
+            const dx = B.x - A.x;
+            const adx = Math.abs(dx);
+            if (adx >= minSep) continue;
+            if (Math.abs(A.baseY - B.baseY) > (A.mechH + B.mechH) * 0.42) continue;
+            let dir = dx >= 0 ? 1 : -1;
+            if (adx < 1) dir = i < j ? -1 : 1;
+            const corr = (minSep - adx) * Math.min(1, dt * 5) * 0.5;
+            if (!A.entering) A.x -= dir * corr;
+            if (!B.entering) B.x += dir * corr;
+          }
+        }
+        for (const D of wd.drones) {
+          if (D.collapsed || D.entering) continue;
+          const margin = Math.max(42, D.mechW * 0.52);
+          D.x = Math.max(margin, Math.min(W - margin, D.x));
+          dronePlace(D);
+        }
       }
     }
 
@@ -8294,6 +8464,7 @@
 
       ctx.save();
       ctx.imageSmoothingEnabled = false;
+      if (D.alpha != null && D.alpha < 1) ctx.globalAlpha = Math.max(0, D.alpha);
       if (D.blend) {
         const u = Math.min(1, D.blend.t / D.blend.dur);
         ctx.globalAlpha = 1 - u;
@@ -9269,9 +9440,14 @@
       return {
         drones: wd.drones.map((D) => ({
           id: D.id, x: D.x, s: D.s, baseY: D.baseY, mechW: D.mechW, mechH: D.mechH,
-          cur: D.cur, active: D.active, start: D.start, live: D.live, collapsed: D.collapsed,
+          cur: D.cur, active: D.active, start: D.start, live: D.live, collapsed: D.collapsed, entering: !!D.entering, alpha: D.alpha,
           fireState: D.fireState, chargeT: D.chargeT, fireCd: D.fireCd,
         })),
+        aliveDrones: l10DroneAliveCount(),
+        spawnTimer: wd.l10DroneSpawnTimer || 0,
+        spawnStopped: !!wd.l10DroneSpawnStopped,
+        reinforcements: wd.l10DroneReinforcements || 0,
+        won: !!won,
         orbs: wd.droneOrbs.map((o) => ({ x: o.x, y: o.y, r: o.r, scale: o.scale, startS: o.startS })),
         orbParticles: wd.orbParticles.length,
       };
@@ -9307,6 +9483,15 @@
       const D = wd.drones[idx];
       D.fireState = 'charge'; D.chargeT = 0; D.chargeDur = 1.0;
       droneSetFrame(D, 0, 0); dronePlace(D);
+      return true;
+    },
+    spawnReinforcementNow() { return spawnL10ReinforcementDrone() ? l10DroneAliveCount() : -1; },
+    setDroneSpawnTimer(t) { if (wd) wd.l10DroneSpawnTimer = t; return wd ? wd.l10DroneSpawnTimer : null; },
+    killDrone(idx) {
+      if (!isL10Drones() || !wd.drones[idx]) return false;
+      const D = wd.drones[idx];
+      for (const b of D.bricks) if (b.alive && !b.falling && !b.settled) droneQuietKill(D, b);
+      wardenRecompute();
       return true;
     },
     spawnDroneOrbNow(idx) {
