@@ -8413,7 +8413,7 @@
         spawnOrbShatterParticles(orb.x, orb.y, orb.r * 1.15);
         bumpCam(5);
         wd.cam.v += -2.4 * 60;
-        const dealt = loseQuarterLife();
+        const dealt = loseHalfLife();
         hurtFlash = Math.max(hurtFlash, dealt ? 0.45 : 0.25);
         wd.droneOrbs.splice(i, 1);
         continue;
@@ -11049,6 +11049,21 @@
     }
     lives = Math.max(0, Math.round((lives - 0.25) * 4) / 4);
     triggerHurtFX(false);
+    updateHud();
+    checkGameOver();
+    return true;
+  }
+
+  // Bolas de energía de los drones del Nivel 10: −½ corazón por impacto
+  function loseHalfLife() {
+    if (shieldCharges > 0) {
+      shieldCharges--;
+      triggerHurtFX(false); // show impact even when shield consumes the hit
+      updateHud();
+      return false;
+    }
+    lives = Math.max(0, Math.round((lives - 0.5) * 4) / 4);
+    triggerHurtFX(true);
     updateHud();
     checkGameOver();
     return true;
