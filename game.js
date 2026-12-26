@@ -997,6 +997,47 @@
   let l8TorsoDriftX = 0;
   let l8TorsoDriftTarget = 0;
   let l8TorsoDriftTimer = 0;
+  let l8QueenRightImg = null;
+  let l8QueenUnderRightImg = null;
+  let l8QueenLeftImg = null;
+  let l8QueenUnderLeftImg = null;
+  let l8Angle = 'front'; // 'front' | 'right' | 'left'
+  let l8AngleHold = 0;
+  let l8Move = null;
+  let l8AnglePacks = null; // { mode, front, right, left, buildId }
+  let l8DmgGrid = null;
+  const L8_DMG_N = 48;
+  let l8AngleBuildSeq = 0;
+
+  function createL8Move() {
+    return {
+      x: 0, y: 0,
+      vx: 0, vy: 0,
+      targetX: 0,
+      targetTimer: 0.5,
+      dodgeCd: 0.8,
+      phaseT: 0,
+      recoilX: 0, recoilY: 0,
+      afterimages: [],
+      afterimageCd: 0,
+    };
+  }
+
+  function ensureL8Move() {
+    if (!l8Move) l8Move = createL8Move();
+    return l8Move;
+  }
+
+  function bumpL8Recoil(ix, iy) {
+    if (!level().queenBoss) return;
+    const m = ensureL8Move();
+    m.recoilX = Math.max(-5.5, Math.min(5.5, m.recoilX + ix));
+    m.recoilY = Math.max(-5.5, Math.min(5.5, m.recoilY + iy));
+  }
+
+  function structureUsesRotation() {
+    return !!(level().fly || (level().queenBoss && l8Phase === 'hands' && Math.abs(structureAngle) > 0.0005));
+  }
 
   function size() {
     return {
@@ -1150,12 +1191,20 @@
         loadImg('mech-level8-queen-torso.png').catch(() => null),
         loadImg('mech-level8-queen-torso-under.png').catch(() => null),
         loadImg('mech-level8-queen-skeleton.png').catch(() => null),
-      ]).then(([img, under, torso, torsoUnder, skel]) => {
+        loadImg('mech-level8-queen-right.png').catch(() => null),
+        loadImg('mech-level8-queen-under-right.png').catch(() => null),
+        loadImg('mech-level8-queen-left.png').catch(() => null),
+        loadImg('mech-level8-queen-under-left.png').catch(() => null),
+      ]).then(([img, under, torso, torsoUnder, skel, qR, uR, qL, uL]) => {
         l8QueenImg = img;
         l8QueenUnderImg = under;
         l8QueenTorsoImg = torso;
         l8QueenTorsoUnderImg = torsoUnder;
         l8QueenSkeletonImg = skel;
+        l8QueenRightImg = qR;
+        l8QueenUnderRightImg = uR;
+        l8QueenLeftImg = qL;
+        l8QueenUnderLeftImg = uL;
       });
     }
     if (level().dualLayer && level().mechLower) {
@@ -3418,8 +3467,15 @@
     l8TorsoDriftX = 0;
     l8TorsoDriftTarget = 0;
     l8TorsoDriftTimer = 0;
+    l8Angle = 'front';
+    l8AngleHold = 0;
+    l8Move = createL8Move();
+    l8AnglePacks = null;
+    l8DmgGrid = null;
+    l8AngleBuildSeq++;
     window.__l8LaserImmuneUntil = 0;
   }
+
 
   function l8EaseInOut(u) {
     return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
@@ -3428,62 +3484,79 @@
   /** Queen draw transform: scale so face+chest fills viewport when cam settled.
    *  Feet stay planted on groundY (rooftop floor) at camY=0; pan rises to face.
    *  Torso phase: full-body torso sprites, tall in frame, feet near rooftop ground. */
-  function l8QueenDrawParams() {
+  function l8QueenImagesFor(angle, torsoMode) {
+    if (angle === 'right' && l8QueenRightImg && l8QueenRightImg.naturalWidth) {
+      return {
+        outer: l8QueenRightImg,
+        under: (l8QueenUnderRightImg && l8QueenUnderRightImg.naturalWidth) ? l8QueenUnderRightImg : (torsoMode ? l8QueenTorsoUnderImg : l8QueenUnderImg),
+        isSide: true,
+        headClipFrac: 0.142,
+      };
+    }
+    if (angle === 'left' && l8QueenLeftImg && l8QueenLeftImg.naturalWidth) {
+      return {
+        outer: l8QueenLeftImg,
+        under: (l8QueenUnderLeftImg && l8QueenUnderLeftImg.naturalWidth) ? l8QueenUnderLeftImg : (torsoMode ? l8QueenTorsoUnderImg : l8QueenUnderImg),
+        isSide: true,
+        headClipFrac: 0.142,
+      };
+    }
+    return {
+      outer: torsoMode ? l8QueenTorsoImg : l8QueenImg,
+      under: torsoMode ? l8QueenTorsoUnderImg : l8QueenUnderImg,
+      isSide: false,
+      headClipFrac: l8HeadFrac,
+    };
+  }
+
+  function l8QueenDrawParams(angleOverride) {
     const torsoMode = (l8Phase === 'torso');
-    const img = torsoMode ? l8QueenTorsoImg : l8QueenImg;
+    const ang = angleOverride || l8Angle || 'front';
+    const pair = l8QueenImagesFor(ang, torsoMode);
+    const img = pair.outer;
     if (!img || !img.naturalWidth) return null;
     const iw = img.naturalWidth, ih = img.naturalHeight;
-    const footFrac = torsoMode ? 0.988 : 0.984; // opaque heel/toe near bottom of queen art
+    const footFrac = (torsoMode && !pair.isSide) ? 0.988 : 0.984;
     const gy = (l8RooftopGroundY > 0)
       ? l8RooftopGroundY
       : (groundY > 0 ? groundY : H * (level().groundFrac != null ? level().groundFrac : 0.82));
     let scale, dw, dh, dx, dy;
     if (torsoMode) {
-      // Outer = armadura sin cabeza (más baja). Under = mismo robot + cabeza (más alta).
-      // Misma escala por ancho; encuadre usa la altura del under para que quepa la cabeza.
-      const uImg = l8QueenTorsoUnderImg;
+      const uImg = pair.under || l8QueenTorsoUnderImg;
       const uiw = (uImg && uImg.naturalWidth) ? uImg.naturalWidth : iw;
       const uih = (uImg && uImg.naturalHeight) ? uImg.naturalHeight : ih;
       const topPad = H * 0.03;
       const availH = Math.max(80, gy - topPad);
-      scale = (availH / (uih * footFrac)) * 0.98;
+      scale = (availH / (uih * (pair.isSide ? 0.984 : 0.988))) * 0.98;
       if (uiw * scale > W * 1.15) scale = (W * 1.15) / uiw;
       dw = iw * scale;
       dh = ih * scale;
       dx = (W - dw) / 2;
-      dy = gy - footFrac * dh; // pies de la armadura en el suelo
+      dy = gy - footFrac * dh;
     } else {
-      // Top ~38% of body ≈ face + chest; scale that band to viewport height
       const faceFrac = 0.38;
       scale = (H / (ih * faceFrac)) * 1.08;
       dw = iw * scale;
       dh = ih * scale;
       dx = (W - dw) / 2;
-      // camY 0 → feet on rooftop ground plane; camY 1 → face+chest framed
       const dyFeet = gy - footFrac * dh;
       const dyFace = -dh * 0.02;
       dy = dyFeet + (dyFace - dyFeet) * l8CamY;
     }
-    // Subtle queen sway after intro: slow sine DX left-right (feet stay planted)
+    const m = ensureL8Move();
     let px = 0, py = 0;
-    if (!l8Intro && (l8Phase === 'hands' || l8Phase === 'head' || l8Phase === 'idle')) {
-      px = Math.sin(bgT * 0.22) * 14;
-      py = Math.cos(bgT * 0.18) * 1.8;
+    if (!l8Intro && (l8Phase === 'hands' || l8Phase === 'head' || l8Phase === 'torso' || l8Phase === 'idle')) {
+      px = m.x + m.recoilX;
+      py = m.y + m.recoilY;
     }
+    const out = { dx: dx + px, dy: dy + py, baseDx: dx, baseDy: dy, dw, dh, torso: torsoMode, angle: ang, isSide: pair.isSide, headClipFrac: pair.headClipFrac };
     if (torsoMode) {
-      // Movimiento lento al azar de un lado a otro
-      px = l8TorsoDriftX;
-      py = Math.cos(bgT * 0.15) * 2.2;
-    }
-    const out = { dx: dx + px, dy: dy + py, dw, dh, torso: torsoMode };
-    if (torsoMode) {
-      // Capa de abajo: mismo ancho/escala, más alta; pies alineados → cabeza sobresale
-      const uImg = l8QueenTorsoUnderImg;
+      const uImg = pair.under;
       if (uImg && uImg.naturalWidth) {
         const udw = dw;
-        const udh = uImg.naturalHeight * (dw / uImg.naturalWidth);
+        const udh = pair.isSide ? dh : (uImg.naturalHeight * (dw / uImg.naturalWidth));
         out.udx = out.dx;
-        out.udy = out.dy + dh - udh;
+        out.udy = pair.isSide ? out.dy : (out.dy + dh - udh);
         out.udw = udw;
         out.udh = udh;
       }
@@ -3491,21 +3564,23 @@
     return out;
   }
 
-  function drawL8Queen() {
-    const q = l8QueenDrawParams();
-    if (!q) return;
+  function drawL8QueenSpriteAt(q, outer, under, alphaOverride) {
     const torsoMode = !!q.torso;
-    const outer = torsoMode ? l8QueenTorsoImg : l8QueenImg;
-    const under = torsoMode ? l8QueenTorsoUnderImg : l8QueenUnderImg;
-    if (!outer) return;
     ctx.save();
-    ctx.globalAlpha = 1;
-    // Torso: under primero (cables+cabeza, pies alineados) → outer encima (armadura sin cabeza)
+    ctx.globalAlpha = alphaOverride != null ? alphaOverride : 1;
     if (torsoMode && under && under.naturalWidth && q.udw) {
       ctx.drawImage(under, q.udx, q.udy, q.udw, q.udh);
     }
-    ctx.drawImage(outer, q.dx, q.dy, q.dw, q.dh);
-    // Head phase: underlayer skull clipped to head AABB
+    if (torsoMode && q.isSide) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(q.dx, q.dy + q.dh * q.headClipFrac, q.dw, q.dh * (1 - q.headClipFrac));
+      ctx.clip();
+      ctx.drawImage(outer, q.dx, q.dy, q.dw, q.dh);
+      ctx.restore();
+    } else {
+      ctx.drawImage(outer, q.dx, q.dy, q.dw, q.dh);
+    }
     if (!torsoMode && (l8Phase === 'head' || l8EyeFlashT > 0) && under && under.naturalWidth) {
       ctx.save();
       ctx.beginPath();
@@ -3514,20 +3589,55 @@
       ctx.drawImage(under, q.dx, q.dy, q.dw, q.dh);
       ctx.restore();
     }
-    // Torso: under encima de armadura (pecho, o cuerpo entero en fase armor)
     if (torsoMode && under && under.naturalWidth && q.udw) {
       ctx.save();
       ctx.beginPath();
       if (l8TorsoStage === 'armor') {
         ctx.rect(q.dx, q.dy, q.dw, q.dh);
       } else {
-        ctx.rect(q.dx, q.dy + q.dh * l8ChestV0, q.dw, q.dh * (l8ChestV1 - l8ChestV0));
+        const v0 = q.isSide ? 0.15 : l8ChestV0;
+        const v1 = q.isSide ? 0.46 : l8ChestV1;
+        ctx.rect(q.dx, q.dy + q.dh * v0, q.dw, q.dh * (v1 - v0));
       }
       ctx.clip();
       ctx.drawImage(under, q.udx, q.udy, q.udw, q.udh);
       ctx.restore();
     }
-    // Soft darkness so hands/paddle read on top
+    ctx.restore();
+  }
+
+  function drawL8Queen() {
+    const q = l8QueenDrawParams();
+    if (!q) return;
+    const torsoMode = !!q.torso;
+    const pair = l8QueenImagesFor(q.angle, torsoMode);
+    if (!pair.outer) return;
+    ctx.save();
+    const m = ensureL8Move();
+    if (m.afterimages && m.afterimages.length) {
+      for (const ai of m.afterimages) {
+        if (ai.alpha <= 0.02) continue;
+        const aq = l8QueenDrawParams(ai.angle);
+        if (!aq) continue;
+        const ap = l8QueenImagesFor(ai.angle, torsoMode);
+        if (!ap.outer) continue;
+        const dxShift = ai.x - (m.x + m.recoilX);
+        const dyShift = ai.y - (m.y + m.recoilY);
+        const shifted = Object.assign({}, aq, {
+          dx: aq.dx + dxShift,
+          dy: aq.dy + dyShift,
+          udx: aq.udx != null ? aq.udx + dxShift : undefined,
+          udy: aq.udy != null ? aq.udy + dyShift : undefined,
+        });
+        ctx.save();
+        if (isL8ArmorRest()) {
+          ctx.filter = 'drop-shadow(0 0 10px rgba(255,60,90,0.65))';
+        }
+        drawL8QueenSpriteAt(shifted, ap.outer, ap.under, ai.alpha * (isL8ArmorRest() ? 0.34 : 0.24));
+        ctx.restore();
+      }
+    }
+    drawL8QueenSpriteAt(q, pair.outer, pair.under, 1);
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, 'rgba(4,2,10,0.15)');
     g.addColorStop(0.55, 'rgba(4,2,10,0.05)');
@@ -3586,9 +3696,9 @@
       } else {
         structureDX = (W + mechW * 0.42) - originX - mechW;
       }
-      // vertical freedom — keep hands in lower quarter / near paddle
-      const padTop = H * 0.55;
-      const padBot = Math.min(H * 0.88, (paddle ? paddle.y : H * 0.9) - 28);
+      // Generous vertical freedom — hands swoop across mid/lower arena without crowding paddle
+      const padTop = H * 0.36;
+      const padBot = Math.min(H * 0.86, (paddle ? paddle.y : H * 0.9) - 34);
       const homeDY = 0;
       structureDY = homeDY;
       structureDVX = 0;
@@ -3605,10 +3715,12 @@
       S.homeDX = structureDX;
       S.l8HomeDY = homeDY;
       S.l8AnchorDX = structureDX;
-      S.l8MinInward = side === 'left' ? structureDX : structureDX - mechW * 0.22;
-      S.l8MaxInward = side === 'left' ? structureDX + mechW * 0.22 : structureDX;
-      S.l8MinDY = Math.max(-mechH * 0.10, padTop - originY);
-      S.l8MaxDY = Math.max(S.l8MinDY + 28, padBot - (originY + mechH * 0.55));
+      S.l8MinInward = side === 'left' ? structureDX - mechW * 0.06 : structureDX - mechW * 0.44;
+      S.l8MaxInward = side === 'left' ? structureDX + mechW * 0.44 : structureDX + mechW * 0.06;
+      S.l8MinDY = Math.max(-mechH * 0.42, padTop - originY);
+      S.l8MaxDY = Math.max(S.l8MinDY + 70, padBot - (originY + mechH * 0.58));
+      S.l8WavePhase = side === 'left' ? 0 : Math.PI * 0.85;
+      S.l8FeintCd = 1.2 + Math.random() * 1.2;
 
       structures.push(S);
       l8HandsSpawned = structures.length;
@@ -3662,6 +3774,20 @@
     if (particles && particles.length > 80) particles = particles.slice(-80);
     l8ExtraDust = [];
     l8Phase = 'head';
+    l8Angle = 'front';
+    l8AngleHold = 0;
+    l8AnglePacks = null;
+    l8DmgGrid = null;
+    l8AngleBuildSeq++;
+    if (l8Move) {
+      l8Move.x *= 0.35;
+      l8Move.y = 8;
+      l8Move.vx = 0;
+      l8Move.vy = 0;
+      l8Move.targetTimer = 0.4;
+      l8Move.dodgeCd = 1.1;
+      l8Move.afterimages = [];
+    }
     l8EyeFlashT = 1.0;
     l8Lasers = [];
     l8LaserCd = 0.9 + Math.random() * 0.6;
@@ -3818,6 +3944,7 @@
       refreshTotalStructureCount();
       aliveCount = bricks.length;
       applyStructure(structures[0]);
+      initL8AnglePacks('head', S);
       syncL8HeadToQueen();
       updateHud();
       bumpCam(3.2);
@@ -3946,6 +4073,12 @@
     clearL8HandStructures();
     // Fase lógica = torso (el fundido negro lo pinta l8Fade, no l8Phase)
     l8Phase = 'torso';
+    l8Angle = 'front';
+    l8AngleHold = 0;
+    l8AnglePacks = null;
+    l8DmgGrid = null;
+    l8AngleBuildSeq++;
+    l8Move = createL8Move();
     l8CamY = 1;
     l8EyeFlashT = 0.85;
     l8Lasers = [];
@@ -4147,6 +4280,7 @@
       aliveCount = bricks.length;
       applyStructure(structures[0]);
       groundY = savedGround;
+      initL8AnglePacks('chest', S);
       syncL8TorsoToQueen();
       // Láseres de ojos desactivados por ahora (afinar pecho primero)
       l8Lasers = [];
@@ -4163,7 +4297,6 @@
   function syncL8TorsoToQueen() {
     if (!level().queenBoss || l8Phase !== 'torso') return;
     if (!structures.length) return;
-    // Mientras vuela la bomba de tienda: no recolocar 7000 ladrillos/frame
     if (playerBomb && playerBomb.alive) return;
     const q = l8QueenDrawParams();
     if (!q) return;
@@ -4171,7 +4304,7 @@
       if (!S || !S.l8Torso) return;
       const ndx = q.dx - originX;
       const ndy = q.dy - originY;
-      const moved = Math.abs(ndx - structureDX) > 0.6 || Math.abs(ndy - structureDY) > 0.6;
+      const moved = Math.abs(ndx - structureDX) > 0.35 || Math.abs(ndy - structureDY) > 0.35;
       structureDX = ndx;
       structureDY = ndy;
       structureDVX = 0;
@@ -4181,6 +4314,439 @@
       if (moved) applyStructureOffset();
       if (S.l8PlayGroundY) groundY = S.l8PlayGroundY;
     });
+  }
+
+  function computeL8StructureBox(S) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    const arr = S && S.bricks ? S.bricks : [];
+    for (let i = 0; i < arr.length; i++) {
+      const br = arr[i];
+      if (br.baseX < minX) minX = br.baseX;
+      if (br.baseX + br.w > maxX) maxX = br.baseX + br.w;
+      if (br.baseY < minY) minY = br.baseY;
+      if (br.baseY + br.h > maxY) maxY = br.baseY + br.h;
+    }
+    if (!isFinite(minX)) return { minX: 0, maxX: 1, minY: 0, maxY: 1 };
+    return { minX, maxX: Math.max(minX + 1, maxX), minY, maxY: Math.max(minY + 1, maxY) };
+  }
+
+  function stampL8DamageToGrid(S) {
+    if (!S || !S.bricks || !l8DmgGrid) return;
+    const box = S.l8Box || (S.l8Box = computeL8StructureBox(S));
+    const bw = Math.max(1, box.maxX - box.minX);
+    const bh = Math.max(1, box.maxY - box.minY);
+    const arr = S.bricks;
+    for (let i = 0; i < arr.length; i++) {
+      const br = arr[i];
+      if (br.alive) continue;
+      const u0 = Math.max(0, Math.min(0.999, (br.baseX - box.minX) / bw));
+      const u1 = Math.max(0, Math.min(0.999, (br.baseX + br.w - box.minX) / bw));
+      const v0 = Math.max(0, Math.min(0.999, (br.baseY - box.minY) / bh));
+      const v1 = Math.max(0, Math.min(0.999, (br.baseY + br.h - box.minY) / bh));
+      const gx0 = (u0 * L8_DMG_N) | 0;
+      const gx1 = (u1 * L8_DMG_N) | 0;
+      const gy0 = (v0 * L8_DMG_N) | 0;
+      const gy1 = (v1 * L8_DMG_N) | 0;
+      for (let gy = gy0; gy <= gy1; gy++) {
+        const rowOff = gy * L8_DMG_N;
+        for (let gx = gx0; gx <= gx1; gx++) {
+          l8DmgGrid[rowOff + gx] = 1;
+        }
+      }
+    }
+  }
+
+  function applyL8DamageGridToStructure(S) {
+    if (!S || !S.bricks || !l8DmgGrid) return 0;
+    const box = S.l8Box || (S.l8Box = computeL8StructureBox(S));
+    const bw = Math.max(1, box.maxX - box.minX);
+    const bh = Math.max(1, box.maxY - box.minY);
+    const arr = S.bricks;
+    const g = S.grid;
+    const scols = S.cols || 1;
+    let killed = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const br = arr[i];
+      if (!br.alive) continue;
+      const cx = br.baseX + br.w * 0.5;
+      const cy = br.baseY + br.h * 0.5;
+      const gx = Math.max(0, Math.min(L8_DMG_N - 1, (((cx - box.minX) / bw) * L8_DMG_N) | 0));
+      const gy = Math.max(0, Math.min(L8_DMG_N - 1, (((cy - box.minY) / bh) * L8_DMG_N) | 0));
+      if (l8DmgGrid[gy * L8_DMG_N + gx]) {
+        br.alive = false;
+        br.falling = false;
+        br.settled = false;
+        if (g && br.iy != null && br.ix != null) {
+          const spanX = br.spanX || 1;
+          const spanY = br.spanY || 1;
+          for (let dy = 0; dy < spanY; dy++) {
+            for (let dx = 0; dx < spanX; dx++) {
+              const gi = (br.iy + dy) * scols + (br.ix + dx);
+              if (gi >= 0 && gi < g.length && g[gi] === i) g[gi] = -1;
+            }
+          }
+        }
+        killed++;
+      }
+    }
+    if (killed > 0 && S.brickLayer) {
+      const lctx = S.brickLayer.getContext('2d');
+      lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      lctx.clearRect(0, 0, W, H);
+      for (let i = 0; i < arr.length; i++) {
+        const br = arr[i];
+        if (!br.alive || br.falling || br.settled) continue;
+        lctx.fillStyle = br.color;
+        lctx.fillRect(br.baseX - 0.35, br.baseY - 0.35, br.w + 0.7, br.h + 0.7);
+      }
+    }
+    return killed;
+  }
+
+  function buildL8SidePackFromImage(mode, angle, imgEl) {
+    if (!imgEl || !imgEl.naturalWidth) return null;
+    const torsoMode = (mode !== 'head');
+    const q = l8QueenDrawParams(angle);
+    if (!q) return null;
+
+    const maxDim = 1000;
+    const sc = Math.min(1, maxDim / Math.max(imgEl.naturalWidth, imgEl.naturalHeight));
+    const iw = Math.max(1, Math.round(imgEl.naturalWidth * sc));
+    const ih = Math.max(1, Math.round(imgEl.naturalHeight * sc));
+    const oc = document.createElement('canvas');
+    oc.width = iw; oc.height = ih;
+    const octx = oc.getContext('2d', { willReadFrequently: true });
+    octx.drawImage(imgEl, 0, 0, iw, ih);
+    const data = octx.getImageData(0, 0, iw, ih).data;
+
+    function sampleCell(ix, iy, cs) {
+      let r = 0, g = 0, b = 0, n = 0;
+      const x0 = ix * cs, y0 = iy * cs;
+      const x1 = Math.min(iw, x0 + cs), y1 = Math.min(ih, y0 + cs);
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const i = (y * iw + x) * 4;
+          if (data[i + 3] < 28) continue;
+          r += data[i]; g += data[i + 1]; b += data[i + 2]; n++;
+        }
+      }
+      if (!n) return null;
+      const cr = (r / n) | 0, cg = (g / n) | 0, cb = (b / n) | 0;
+      if (mode === 'head') return { r: cr, g: cg, b: cb };
+      const v = ((iy + 0.5) * cs) / Math.max(1, ih);
+      const u = ((ix + 0.5) * cs) / Math.max(1, iw);
+      const luma = 0.299 * cr + 0.587 * cg + 0.114 * cb;
+      const isGoldish = (cr > 140 && cg > 100 && cb < cr * 0.95 && (cr + cg) > cb * 2.0);
+      const isLight = luma >= 105;
+      const isWhiteMetal = luma >= 135 && Math.abs(cr - cg) < 50 && Math.abs(cg - cb) < 55;
+      const isDarkRedLining = (cr > 70 && cr > cg * 1.35 && cr > cb * 1.35 && luma < 105);
+      if (isDarkRedLining || !(isLight || isGoldish || isWhiteMetal)) return null;
+      if (mode === 'chest') {
+        if (v < 0.15 || v > 0.46) return null;
+        if (u < 0.22 || u > 0.78) return null;
+      } else {
+        if (v < 0.142) return null;
+        if (u < 0.03 || u > 0.97) return null;
+      }
+      return { r: cr, g: cg, b: cb };
+    }
+
+    const vStart = mode === 'head' ? 0 : (mode === 'chest' ? 0.15 : 0.142);
+    const vEnd = mode === 'head' ? l8HeadFrac : (mode === 'chest' ? 0.46 : 1.0);
+    const targetMin = mode === 'head' ? 3200 : (mode === 'chest' ? 2800 : 4000);
+    const targetCap = mode === 'head' ? 7500 : (mode === 'chest' ? 6500 : 7500);
+
+    let localCell = 3;
+    for (let c = 6; c >= 2; c--) {
+      const ccols = Math.ceil(iw / c);
+      const iy0 = Math.floor((ih * vStart) / c);
+      const iy1 = Math.min(Math.ceil(ih / c), Math.ceil((ih * vEnd) / c));
+      let n = 0;
+      for (let iy = iy0; iy < iy1; iy++) {
+        for (let ix = 0; ix < ccols; ix++) {
+          if (sampleCell(ix, iy, c)) { n++; if (n >= targetCap) break; }
+        }
+        if (n >= targetCap) break;
+      }
+      localCell = c;
+      if (n >= targetMin) break;
+    }
+
+    const fit = q.dw / iw;
+    const ox = q.baseDx;
+    const oy = q.baseDy;
+    const lcols = Math.ceil(iw / localCell);
+    const lrows = Math.ceil(ih / localCell);
+    const iy0 = Math.max(0, Math.floor((ih * vStart) / localCell));
+    const iy1 = Math.min(lrows, Math.ceil((ih * vEnd) / localCell));
+    const lcs = localCell * fit;
+    const lbpx = Math.max(2.2, lcs + 0.55);
+    const lgrid = new Int32Array(lcols * lrows);
+    lgrid.fill(-1);
+    const lbricks = [];
+    let lminIy = lrows, lmaxIy = 0;
+    const savedGround = l8RooftopGroundY > 0 ? l8RooftopGroundY : (H * 0.88);
+    let lground = 0;
+
+    for (let iy = iy0; iy < iy1; iy++) {
+      for (let ix = 0; ix < lcols; ix++) {
+        if (lbricks.length >= targetCap) break;
+        const c = sampleCell(ix, iy, localCell);
+        if (!c) continue;
+        if (iy < lminIy) lminIy = iy;
+        if (iy > lmaxIy) lmaxIy = iy;
+        const bx = ox + ix * lcs;
+        const by = oy + iy * lcs;
+        const br = {
+          ix, iy,
+          baseX: bx, baseY: by,
+          x: bx, y: by,
+          w: lbpx, h: lbpx,
+          color: 'rgb(' + c.r + ',' + c.g + ',' + c.b + ')',
+          hp: 1, maxHp: 1,
+          alive: true, falling: false, settled: false,
+          vx: 0, vy: 0,
+          l8u: (ix * localCell) / iw,
+          l8v: (iy * localCell) / ih,
+          l8uw: localCell / iw,
+          l8vh: localCell / ih,
+        };
+        if (by + lbpx > lground) lground = by + lbpx;
+        lgrid[iy * lcols + ix] = lbricks.length;
+        lbricks.push(br);
+      }
+    }
+    if (!lbricks.length) return null;
+
+    const layer = document.createElement('canvas');
+    layer.width = Math.floor(W * dpr);
+    layer.height = Math.floor(H * dpr);
+    const lctx = layer.getContext('2d');
+    lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    lctx.clearRect(0, 0, W, H);
+    for (let i = 0; i < lbricks.length; i++) {
+      const br = lbricks[i];
+      lctx.fillStyle = br.color;
+      lctx.fillRect(br.baseX - 0.35, br.baseY - 0.35, br.w + 0.7, br.h + 0.7);
+    }
+
+    const pack = {
+      bricks: lbricks,
+      grid: lgrid,
+      cols: lcols,
+      rows: lrows,
+      cell: localCell,
+      cellScreen: lcs,
+      brickPx: lbpx,
+      minIy: lminIy,
+      maxIy: lmaxIy,
+      originX: ox,
+      originY: oy,
+      fitScale: fit,
+      groundY: torsoMode ? savedGround : (lground + 0.5),
+      brickLayer: layer,
+      structureCount: lbricks.length,
+      structureStartCount: lbricks.length,
+      structureDX: 0,
+      structureDY: 0,
+      structureDVX: 0,
+      structureDVY: 0,
+      structureAngle: 0,
+      structureAV: 0,
+      jumpPhase: 'ground',
+      jumpCooldown: 99,
+      jumpTargetDX: 0,
+      l8Angle: angle,
+      l8Head: mode === 'head',
+      l8Torso: torsoMode,
+      l8ArmorRest: mode === 'armor',
+      l8PlayGroundY: torsoMode ? savedGround : undefined,
+    };
+    pack.l8Box = computeL8StructureBox(pack);
+    return pack;
+  }
+
+  function initL8AnglePacks(mode, frontStruct) {
+    if (!frontStruct) return;
+    frontStruct.l8Angle = 'front';
+    frontStruct.l8Box = computeL8StructureBox(frontStruct);
+    const buildId = ++l8AngleBuildSeq;
+    l8DmgGrid = new Uint8Array(L8_DMG_N * L8_DMG_N);
+    l8AnglePacks = { mode, front: frontStruct, right: null, left: null, buildId };
+    setTimeout(() => {
+      if (!l8AnglePacks || l8AnglePacks.buildId !== buildId) return;
+      if (l8QueenRightImg && l8QueenRightImg.naturalWidth) {
+        const rp = buildL8SidePackFromImage(mode, 'right', l8QueenRightImg);
+        if (rp && l8AnglePacks && l8AnglePacks.buildId === buildId) {
+          l8AnglePacks.right = rp;
+        }
+      }
+      setTimeout(() => {
+        if (!l8AnglePacks || l8AnglePacks.buildId !== buildId) return;
+        if (l8QueenLeftImg && l8QueenLeftImg.naturalWidth) {
+          const lp = buildL8SidePackFromImage(mode, 'left', l8QueenLeftImg);
+          if (lp && l8AnglePacks && l8AnglePacks.buildId === buildId) {
+            l8AnglePacks.left = lp;
+          }
+        }
+      }, 24);
+    }, 16);
+  }
+
+  function switchL8Angle(newAngle) {
+    if (!level().queenBoss || newAngle === l8Angle) return;
+    if (l8Phase === 'hands' || l8Phase === 'idle') {
+      l8Angle = newAngle;
+      return;
+    }
+    if (l8Phase !== 'head' && l8Phase !== 'torso') return;
+    if (l8SpawnBusy || l8Skel || l8Fade || (playerBomb && playerBomb.alive)) return;
+    if (!l8AnglePacks || !l8AnglePacks[newAngle]) return;
+    const curS = structures[0];
+    const nextS = l8AnglePacks[newAngle];
+    if (!curS || !nextS || curS === nextS) {
+      l8Angle = newAngle;
+      return;
+    }
+    stampL8DamageToGrid(curS);
+    applyL8DamageGridToStructure(nextS);
+    l8Angle = newAngle;
+    structures[0] = nextS;
+    applyStructure(nextS);
+    if (l8Phase === 'head') syncL8HeadToQueen();
+    else if (l8Phase === 'torso') syncL8TorsoToQueen();
+    refreshTotalStructureCount();
+  }
+
+  function updateL8QueenMotion(dt) {
+    if (!level().queenBoss || l8Intro || paused || won || gameOver || l8Fade || l8Skel) return;
+    if (l8Phase !== 'hands' && l8Phase !== 'head' && l8Phase !== 'torso') return;
+    const m = ensureL8Move();
+    m.phaseT += dt;
+    m.dodgeCd = Math.max(0, m.dodgeCd - dt);
+    l8AngleHold = Math.max(0, l8AngleHold - dt);
+
+    const rDecay = Math.exp(-dt * 18);
+    m.recoilX *= rDecay;
+    m.recoilY *= rDecay;
+    if (Math.abs(m.recoilX) < 0.05) m.recoilX = 0;
+    if (Math.abs(m.recoilY) < 0.05) m.recoilY = 0;
+
+    for (let i = m.afterimages.length - 1; i >= 0; i--) {
+      m.afterimages[i].alpha -= dt * (isL8ArmorRest() ? 3.2 : 3.8);
+      if (m.afterimages[i].alpha <= 0.02) m.afterimages.splice(i, 1);
+    }
+
+    const q = l8QueenDrawParams('front');
+    if (!q) return;
+
+    let maxX = Math.min(72, W * 0.14);
+    let minY = -10, maxY = 10;
+    let springK = 2.6, damp = 2.4, maxVx = 90;
+    let weaveAmpY = 8, weaveFreqY = 1.15;
+    let canDodge = false;
+    let dodgeImpulse = 180, dodgeCdMin = 1.6, dodgeCdSpan = 1.0;
+
+    if (l8Phase === 'hands') {
+      maxX = Math.max(38, Math.min(82, W * 0.16));
+      minY = -8; maxY = 12;
+      springK = 2.4; damp = 2.2; maxVx = 86;
+      weaveAmpY = 7; weaveFreqY = 1.05;
+    } else if (l8Phase === 'head') {
+      const headHalfW = q.dw * 0.21;
+      maxX = Math.max(46, Math.min(W * 0.26, W * 0.5 - headHalfW - 14));
+      minY = 4; maxY = Math.min(44, H * 0.085);
+      springK = 4.2; damp = 2.9; maxVx = 148;
+      weaveAmpY = (maxY - minY) * 0.44; weaveFreqY = 1.55;
+      canDodge = true;
+      dodgeImpulse = 210; dodgeCdMin = 1.5; dodgeCdSpan = 1.0;
+    } else if (l8Phase === 'torso' && l8TorsoStage === 'chest') {
+      const torsoHalfW = q.dw * 0.30;
+      maxX = Math.max(54, Math.min(W * 0.24, W * 0.5 - torsoHalfW - 10));
+      minY = -14; maxY = 16;
+      springK = 4.8; damp = 3.0; maxVx = 168;
+      weaveAmpY = 13; weaveFreqY = 1.7;
+      canDodge = true;
+      dodgeImpulse = 235; dodgeCdMin = 1.35; dodgeCdSpan = 0.9;
+    } else if (l8Phase === 'torso' && l8TorsoStage === 'armor') {
+      const torsoHalfW = q.dw * 0.30;
+      maxX = Math.max(60, Math.min(W * 0.27, W * 0.5 - torsoHalfW - 8));
+      minY = -20; maxY = 20;
+      springK = 7.4; damp = 3.4; maxVx = 230;
+      weaveAmpY = 18; weaveFreqY = 2.35;
+      canDodge = true;
+      dodgeImpulse = 310; dodgeCdMin = 0.85; dodgeCdSpan = 0.7;
+    }
+
+    m.targetTimer -= dt;
+    if (m.targetTimer <= 0) {
+      const sideSign = (m.x > maxX * 0.15) ? -1 : (m.x < -maxX * 0.15 ? 1 : (Math.random() < 0.5 ? -1 : 1));
+      const mag = (0.58 + Math.random() * 0.40) * maxX;
+      m.targetX = sideSign * mag;
+      m.targetTimer = isL8ArmorRest()
+        ? (0.95 + Math.random() * 0.85)
+        : (l8Phase === 'hands' ? (1.8 + Math.random() * 1.4) : (1.35 + Math.random() * 1.1));
+    }
+
+    if (canDodge && launched && ball && ball.vy < -1.8 && m.dodgeCd <= 0 && !(playerBomb && playerBomb.alive)) {
+      const bossCX = W * 0.5 + m.x;
+      const distX = ball.x - bossCX;
+      const threatY = (l8Phase === 'head') ? H * 0.58 : H * 0.68;
+      if (ball.y < threatY && Math.abs(distX) < 110) {
+        const dodgeDir = (distX >= 0) ? -1 : 1;
+        const finalDir = (m.x * dodgeDir > maxX * 0.65) ? -dodgeDir : dodgeDir;
+        m.vx += finalDir * dodgeImpulse;
+        m.targetX = Math.max(-maxX, Math.min(maxX, m.x + finalDir * maxX * 0.75));
+        m.targetTimer = isL8ArmorRest() ? 0.75 : 1.05;
+        m.dodgeCd = dodgeCdMin + Math.random() * dodgeCdSpan;
+        m.afterimageCd = 0;
+      }
+    }
+
+    const weaveX = Math.sin(m.phaseT * (isL8ArmorRest() ? 1.9 : 1.1)) * (maxX * 0.16);
+    const goalX = Math.max(-maxX, Math.min(maxX, m.targetX + weaveX));
+    const ax = (goalX - m.x) * springK - m.vx * damp;
+    m.vx += ax * dt;
+    m.vx = Math.max(-maxVx, Math.min(maxVx, m.vx));
+    m.x += m.vx * dt;
+    if (m.x < -maxX) { m.x = -maxX; m.vx = Math.abs(m.vx) * 0.35; }
+    if (m.x > maxX) { m.x = maxX; m.vx = -Math.abs(m.vx) * 0.35; }
+
+    const midY = (minY + maxY) * 0.5;
+    const goalY = midY + Math.sin(m.phaseT * weaveFreqY) * weaveAmpY * 0.75 + Math.cos(m.phaseT * weaveFreqY * 0.55) * weaveAmpY * 0.25;
+    m.vy += ((goalY - m.y) * 5.2 - m.vy * 3.6) * dt;
+    m.y += m.vy * dt;
+    m.y = Math.max(minY, Math.min(maxY, m.y));
+
+    l8TorsoDriftX = m.x;
+
+    m.afterimageCd = Math.max(0, m.afterimageCd - dt);
+    const speedThresh = isL8ArmorRest() ? 115 : 135;
+    if (l8Phase !== 'hands' && Math.abs(m.vx) > speedThresh && m.afterimageCd <= 0) {
+      m.afterimages.push({ x: m.x + m.recoilX, y: m.y + m.recoilY, angle: l8Angle, alpha: 0.9 });
+      if (m.afterimages.length > 5) m.afterimages.shift();
+      m.afterimageCd = isL8ArmorRest() ? 0.065 : 0.095;
+    }
+
+    if (l8AngleHold <= 0) {
+      const enterThresh = (l8Phase === 'hands') ? 22 : 28;
+      const exitThresh = 12;
+      let desired = l8Angle;
+      if (l8Angle === 'front') {
+        if (m.vx > enterThresh) desired = 'right';
+        else if (m.vx < -enterThresh) desired = 'left';
+      } else if (l8Angle === 'right') {
+        if (m.vx < -enterThresh) desired = 'left';
+        else if (m.vx < exitThresh) desired = 'front';
+      } else if (l8Angle === 'left') {
+        if (m.vx > enterThresh) desired = 'right';
+        else if (m.vx > -exitThresh) desired = 'front';
+      }
+      if (desired !== l8Angle) {
+        switchL8Angle(desired);
+        l8AngleHold = isL8ArmorRest() ? 0.28 : 0.36;
+      }
+    }
   }
 
   /** Armadura blanca restante (vestido completo; sin merge agresivo). */
@@ -4232,6 +4798,11 @@
     outroT = 0;
     window.__outroDust = false;
     l8TorsoStage = 'armor';
+    l8Angle = 'front';
+    l8AngleHold = 0;
+    l8AnglePacks = null;
+    l8DmgGrid = null;
+    l8AngleBuildSeq++;
     particles = [];
     bombs = [];
     bombExplosions = [];
@@ -4395,6 +4966,7 @@
       aliveCount = bricks.length;
       applyStructure(structures[0]);
       groundY = savedGround;
+      initL8AnglePacks('armor', S);
       syncL8TorsoToQueen();
       updateHud();
       bumpCam(1.6);
@@ -4490,10 +5062,19 @@
       { u: 0.402, v: 0.181 },
       { u: 0.488, v: 0.175 },
     ];
+    const useUnder = (l8Phase === 'head' || l8Phase === 'flash' || l8EyeFlashT > 0 || l8Phase === 'torso');
     let eyes;
-    if (l8Phase === 'torso') eyes = torsoEyes;
-    else {
-      const useUnder = (l8Phase === 'head' || l8Phase === 'flash' || l8EyeFlashT > 0);
+    if (l8Angle === 'right') {
+      eyes = useUnder
+        ? [{ u: 0.582, v: 0.094 }, { u: 0.614, v: 0.083 }]
+        : [{ u: 0.592, v: 0.104 }, { u: 0.608, v: 0.110 }];
+    } else if (l8Angle === 'left') {
+      eyes = useUnder
+        ? [{ u: 0.392, v: 0.087 }, { u: 0.435, v: 0.082 }]
+        : [{ u: 0.411, v: 0.102 }, { u: 0.433, v: 0.102 }];
+    } else if (l8Phase === 'torso') {
+      eyes = torsoEyes;
+    } else {
       eyes = useUnder ? underEyes : armoredEyes;
     }
     const e = eyes[(which | 0) % eyes.length];
@@ -4789,62 +5370,72 @@
       }
     }
 
-    // Horizontal: chase ball but clamp to edge-anchor band
-    let desiredX = 0;
-    if (threat > 0.08) {
-      desiredX = predX < cx ? -1 : 1;
-      // Prefer blocking toward ball's path across the top
-      if (Math.abs(predX - cx) < 18) desiredX = side === 'left' ? 1 : -1; // nudge inward
-    } else {
-      const home = (me && me.homeDX != null) ? me.homeDX : 0;
-      desiredX = structureDX > home + 6 ? -0.4 : structureDX < home - 6 ? 0.4 : 0;
+    const wavePhase = (me && me.l8WavePhase != null) ? me.l8WavePhase : (side === 'left' ? 0 : Math.PI * 0.85);
+    const minDX = (me && me.l8MinInward != null) ? me.l8MinInward : structureDX - 60;
+    const maxDX = (me && me.l8MaxInward != null) ? me.l8MaxInward : structureDX + 60;
+    const minDY = (me && me.l8MinDY != null) ? me.l8MinDY : -140;
+    const maxDY = (me && me.l8MaxDY != null) ? me.l8MaxDY : 140;
+    const midDX = (minDX + maxDX) * 0.5;
+    const spanDX = Math.max(18, (maxDX - minDX) * 0.5);
+    const midDY = (minDY + maxDY) * 0.5;
+    const spanDY = Math.max(24, (maxDY - minDY) * 0.5);
+
+    const patrolDX = midDX + Math.sin(bgT * 1.35 + wavePhase) * spanDX * 0.88;
+    const patrolDY = midDY + Math.sin(bgT * 2.05 + wavePhase) * spanDY * 0.72 + Math.cos(bgT * 0.95 + wavePhase) * spanDY * 0.22;
+
+    let desiredX = (patrolDX - structureDX) / Math.max(26, spanDX * 0.55);
+    let desiredY = (patrolDY - structureDY) / Math.max(26, spanDY * 0.55);
+
+    if (threat > 0.14) {
+      const chaseX = predX < cx ? -1 : 1;
+      const chaseY = predY < cy ? -1 : 1;
+      const w = Math.min(0.75, threat * 0.85);
+      desiredX = desiredX * (1 - w) + chaseX * w;
+      desiredY = desiredY * (1 - w) + chaseY * w;
+      if (me) {
+        me.l8FeintCd = Math.max(0, (me.l8FeintCd || 0) - dt);
+        if (goingUp && Math.abs(predX - cx) < halfW + 48 && Math.abs(ball.y - cy) < 170 && me.l8FeintCd <= 0) {
+          structureDVY += (cy > H * 0.56 ? -3.4 : 3.2);
+          structureDVX += (side === 'left' ? 2.4 : -2.4);
+          me.l8FeintCd = 1.4 + Math.random() * 1.1;
+        }
+      }
     }
 
-    // Vertical: raise/lower to intercept
-    let desiredY = 0;
-    if (threat > 0.08) {
-      desiredY = predY < cy ? -1 : 1;
-    } else {
-      const homeY = (me && me.l8HomeDY != null) ? me.l8HomeDY : 0;
-      desiredY = structureDY > homeY + 8 ? -0.35 : structureDY < homeY - 8 ? 0.25 : 0;
-    }
+    desiredX = Math.max(-1.35, Math.min(1.35, desiredX));
+    desiredY = Math.max(-1.35, Math.min(1.35, desiredY));
 
     const step = dt * 60;
-    const accel = 0.62 + threat * 1.15;
+    const accel = 0.72 + threat * 1.1;
     structureDVX += desiredX * accel * step;
-    structureDVX *= 0.90;
-    structureDVX = Math.max(-5.8, Math.min(5.8, structureDVX));
+    structureDVX *= 0.89;
+    structureDVX = Math.max(-6.8, Math.min(6.8, structureDVX));
     structureDX += structureDVX * step;
 
-    const accelY = 0.55 + threat * 1.05;
+    const accelY = 0.68 + threat * 1.0;
     structureDVY += desiredY * accelY * step;
-    structureDVY *= 0.90;
-    structureDVY = Math.max(-5.4, Math.min(5.4, structureDVY));
+    structureDVY *= 0.89;
+    structureDVY = Math.max(-6.4, Math.min(6.4, structureDVY));
     structureDY += structureDVY * step;
 
-    // Clamp to side anchor band (never fully enter center)
-    if (me) {
-      const minDX = me.l8MinInward != null ? me.l8MinInward : structureDX;
-      const maxDX = me.l8MaxInward != null ? me.l8MaxInward : structureDX;
-      if (structureDX < minDX) { structureDX = minDX; structureDVX = Math.abs(structureDVX) * 0.35; }
-      if (structureDX > maxDX) { structureDX = maxDX; structureDVX = -Math.abs(structureDVX) * 0.35; }
-      const minDY = me.l8MinDY != null ? me.l8MinDY : -120;
-      const maxDY = me.l8MaxDY != null ? me.l8MaxDY : 160;
-      if (structureDY < minDY) { structureDY = minDY; structureDVY = Math.abs(structureDVY) * 0.35; }
-      if (structureDY > maxDY) { structureDY = maxDY; structureDVY = -Math.abs(structureDVY) * 0.35; }
-    }
+    if (structureDX < minDX) { structureDX = minDX; structureDVX = Math.abs(structureDVX) * 0.35; }
+    if (structureDX > maxDX) { structureDX = maxDX; structureDVX = -Math.abs(structureDVX) * 0.35; }
+    if (structureDY < minDY) { structureDY = minDY; structureDVY = Math.abs(structureDVY) * 0.35; }
+    if (structureDY > maxDY) { structureDY = maxDY; structureDVY = -Math.abs(structureDVY) * 0.35; }
 
-    // Soft screen clamp — allow overhang on own edge
     const left = originX + structureDX;
     const right = originX + imgW * fitScale + structureDX;
     if (side === 'left') {
-      if (right > W * 0.58) { structureDX -= right - W * 0.58; structureDVX *= -0.3; }
+      if (right > W * 0.62) { structureDX -= right - W * 0.62; structureDVX *= -0.35; }
     } else {
-      if (left < W * 0.42) { structureDX += W * 0.42 - left; structureDVX *= -0.3; }
+      if (left < W * 0.38) { structureDX += W * 0.38 - left; structureDVX *= -0.35; }
     }
 
-    structureAV *= 0.85;
-    structureAngle *= 0.9;
+    const targetAng = Math.max(-0.14, Math.min(0.14, (structureDVX * 0.016) + (structureDVY * (side === 'left' ? 0.010 : -0.010))));
+    structureAV += (targetAng - structureAngle) * 0.16 * step;
+    structureAV *= 0.78;
+    structureAngle += structureAV * step;
+    structureAngle = Math.max(-0.16, Math.min(0.16, structureAngle));
     applyStructureOffset();
   }
 
@@ -9271,6 +9862,7 @@
   /** Bomba L8 manos/cabeza: FX liviano + despawn instantáneo en radio (sin fling ni blast shop). */
   function detonateL8BossBombLight(x, y, R) {
     bumpCam(Math.min(3, 2.4));
+    bumpL8Recoil((Math.random() - 0.5) * 6, -3.5);
     const rad = (typeof R === 'number' && R > 0) ? R : ((typeof EXPLODE_R === 'number' ? EXPLODE_R : 40) * 2.05);
     spawnBombExplosionFx(x, y, rad);
     spawnMetalSparks(x, y);
@@ -9575,20 +10167,31 @@
   }
 
   async function spawnL8SkeletonBricks() {
-    // Prefer already-decoded image if present
-    if (l8QueenSkeletonImg && l8QueenSkeletonImg.naturalWidth) {
-      // force loadMechSrc path for imgData
-    }
-    await loadMechSrc('mech-level8-queen-skeleton.png', 1600);
+    const qLive = l8QueenDrawParams();
+    const skelSrc = (l8Angle === 'right' && l8QueenUnderRightImg && l8QueenUnderRightImg.naturalWidth)
+      ? 'mech-level8-queen-under-right.png'
+      : (l8Angle === 'left' && l8QueenUnderLeftImg && l8QueenUnderLeftImg.naturalWidth)
+        ? 'mech-level8-queen-under-left.png'
+        : 'mech-level8-queen-skeleton.png';
+    await loadMechSrc(skelSrc, 1600);
     if (!imgW || !imgH || !imgData) throw new Error('no skeleton imgData');
 
-    const availH = H * 0.92;
-    const availW = W * 0.92;
-    const fit = Math.min(availW / imgW, availH / imgH);
-    const dw = imgW * fit;
-    const dh = imgH * fit;
-    originX = (W - dw) / 2;
-    originY = H * 0.03 + Math.max(0, (availH - dh) * 0.12);
+    let fit, dw, dh;
+    if (qLive && qLive.udw && qLive.udh) {
+      fit = qLive.udw / imgW;
+      dw = qLive.udw;
+      dh = qLive.udh;
+      originX = Math.max(4, Math.min(W - dw - 4, qLive.udx));
+      originY = Math.max(4, Math.min(H - dh - 4, qLive.udy));
+    } else {
+      const availH = H * 0.92;
+      const availW = W * 0.92;
+      fit = Math.min(availW / imgW, availH / imgH);
+      dw = imgW * fit;
+      dh = imgH * fit;
+      originX = (W - dw) / 2;
+      originY = H * 0.03 + Math.max(0, (availH - dh) * 0.12);
+    }
     fitScale = fit;
     structureDX = 0;
     structureDY = 0;
@@ -10219,7 +10822,8 @@
       score += gain;
       triggerHitStop(45);
       if (br.hp <= 0) {
-        if (level().queenBoss && l8Phase === 'head') l8HeadClusterChip(br);
+        if (level().queenBoss && l8Phase === 'head') { l8HeadClusterChip(br); bumpL8Recoil((ball ? Math.sign(ball.vx || 1) : 1) * 1.6, -1.4); }
+    else if (level().queenBoss && l8Phase === 'torso') { bumpL8Recoil((ball ? Math.sign(ball.vx || 1) : 1) * 1.3, -1.0); }
         destroyBrick(br, 0);
         spawnCoinFly(hx, hy, 2 + (comboMult > 2 ? 2 : 0));
       } else {
@@ -10459,7 +11063,7 @@
       }
     } else {
       let ox, oy, lx, ly;
-      if (level().fly) {
+      if (structureUsesRotation()) {
         const g = ballToStructureGrid(ball.x, ball.y);
         ox = g.ox; oy = g.oy; lx = g.x; ly = g.y;
       } else {
@@ -10599,7 +11203,7 @@
             return false;
           }
           let ox, oy, lx, ly;
-          if (level().fly) {
+          if (structureUsesRotation()) {
             const g = ballToStructureGrid(b.x, b.y);
             ox = g.ox; oy = g.oy; lx = g.x; ly = g.y;
           } else {
@@ -10798,7 +11402,7 @@
   }
 
   function applyStructureOffset() {
-    const flying = !!level().fly;
+    const flying = structureUsesRotation();
     if (flying) {
       const { cx0, cy0, cx, cy } = structureCenters();
       const cos = Math.cos(structureAngle);
@@ -11105,6 +11709,7 @@
 
   function updateDodgeAI(dt) {
     if (level().queenBoss) {
+      updateL8QueenMotion(dt);
       if (l8Phase === 'hands' && structures.length && !l8Intro) {
         eachStructure(() => updateL8HandAI(dt));
       } else if (l8Phase === 'head') {
@@ -11325,13 +11930,7 @@
       if (!(playerBomb && playerBomb.l8Ghost)) updateL8EyeLasers(dt);
     }
     if (level().queenBoss && l8Phase === 'torso' && !paused && !won && !gameOver) {
-      // Drift lento al azar (lado a lado)
-      l8TorsoDriftTimer -= dt;
-      if (l8TorsoDriftTimer <= 0) {
-        l8TorsoDriftTarget = (Math.random() * 2 - 1) * Math.min(56, W * 0.12);
-        l8TorsoDriftTimer = 1.8 + Math.random() * 2.8;
-      }
-      l8TorsoDriftX += (l8TorsoDriftTarget - l8TorsoDriftX) * Math.min(1, dt * 0.55);
+      // Motion driven by updateL8QueenMotion(dt) in updateDodgeAI
 
       if (l8TorsoStage === 'armor') {
         l8ExtraDust = [];
@@ -11981,7 +12580,7 @@
         return false;
       }
       let ox, oy, lx, ly;
-      if (level().fly) {
+      if (structureUsesRotation()) {
         const g = ballToStructureGrid(b.x, b.y);
         ox = g.ox; oy = g.oy; lx = g.x; ly = g.y;
       } else {
@@ -12358,7 +12957,7 @@
 
   function drawOneBrickLayer(layerCanvas) {
     if (!layerCanvas) return;
-    const flying = !!level().fly;
+    const flying = structureUsesRotation();
     if (flying && (structureDX || structureDY || structureAngle)) {
       const { cx0, cy0, cx, cy } = structureCenters();
       ctx.save();
@@ -13710,20 +14309,32 @@
       };
     }
     if (l8Phase === 'head') {
-      const arr = (structures[0] && structures[0].bricks) ? structures[0].bricks : bricks;
+      if (l8Angle !== 'front' && l8AnglePacks && l8AnglePacks.front && structures[0]) {
+        stampL8DamageToGrid(structures[0]);
+        applyL8DamageGridToStructure(l8AnglePacks.front);
+      }
+      const frontArr = (l8AnglePacks && l8AnglePacks.front && l8AnglePacks.front.bricks)
+        ? l8AnglePacks.front.bricks
+        : ((structures[0] && structures[0].bricks) ? structures[0].bricks : bricks);
       return {
         phase: 'head',
-        total: arr ? arr.length : 0,
-        dead: encodeDeadBitset(arr || []),
+        total: frontArr ? frontArr.length : 0,
+        dead: encodeDeadBitset(frontArr || []),
       };
     }
     if (l8Phase === 'torso') {
-      const arr = (structures[0] && structures[0].bricks) ? structures[0].bricks : bricks;
+      if (l8Angle !== 'front' && l8AnglePacks && l8AnglePacks.front && structures[0]) {
+        stampL8DamageToGrid(structures[0]);
+        applyL8DamageGridToStructure(l8AnglePacks.front);
+      }
+      const frontArr = (l8AnglePacks && l8AnglePacks.front && l8AnglePacks.front.bricks)
+        ? l8AnglePacks.front.bricks
+        : ((structures[0] && structures[0].bricks) ? structures[0].bricks : bricks);
       return {
         phase: 'torso',
         torsoStage: l8TorsoStage === 'armor' ? 'armor' : 'chest',
-        total: arr ? arr.length : 0,
-        dead: encodeDeadBitset(arr || []),
+        total: frontArr ? frontArr.length : 0,
+        dead: encodeDeadBitset(frontArr || []),
       };
     }
     if (l8Phase === 'fade') {
