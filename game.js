@@ -7100,6 +7100,11 @@
   /** Coloca ladrillos del frame activo en pantalla (escala/posición actuales). */
   function wardenPlace() {
     if (!wd) return;
+    // Al cambiar de frame, revisar soporte con la silueta del nuevo frame.
+    if (wd.supportFrame !== wd.active && wd.visible && !isL10Drones()) {
+      wd.supportFrame = wd.active;
+      if (wardenStructuralSupport() > 0) wardenRecompute();
+    }
     const hy = wardenHorizonY();
     wd.horizonY = hy;
     const nearH = Math.min(H * 0.72, (W * 0.96) / WD_ASPECT);
@@ -7172,9 +7177,229 @@
     wd.state = 'dying';
   }
 
+  // ── Soporte estructural (colapso en torre) para Niveles 9–10 ──
+  // La conectividad se evalúa sobre los ladrillos VISIBLES del frame activo
+  // (los ladrillos canónicos que solo existen en otras poses no deben servir
+  // de puente invisible). Los ladrillos ocultos de otras poses se asignan al
+  // ladrillo visible más cercano: si ese cayó, también se destruyen, así no
+  // reaparecen al cambiar de frame.
+  const WD_NB8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+
+  /** Clasifica ladrillos ocultos (vivos, no visibles en el frame activo) por cercanía
+   *  al ladrillo visible más cercano. Los desprendidos también cuentan como referencia,
+   *  aunque ya estén cayendo o hayan desaparecido. */
+  function wdAssignHidden(list, C, R, vm, supportedOf, killHidden) {
+    const N = C * R;
+    const dist = new Int16Array(N).fill(-1);
+    const lab = new Uint8Array(N); // 1 = soportado, 2 = sin soporte, 3 = empate
+    const q = [];
+    for (const b of list) {
+      if (!vm[b.key]) continue;
+      const standing = b.alive && !b.falling && !b.settled;
+      if (!standing && !b.structuralDrop) continue;
+      dist[b.key] = 0;
+      lab[b.key] = standing && supportedOf(b) ? 1 : 2;
+      q.push(b.key);
+    }
+    let killed = 0;
+    if (!q.length) {
+      for (const b of list) {
+        if (!b.alive || b.falling || b.settled || vm[b.key]) continue;
+        killHidden(b); killed++;
+      }
+      return killed;
+    }
+    for (let h = 0; h < q.length; h++) {
+      const k = q[h];
+      const x = k % C, y = (k / C) | 0;
+      for (let d = 0; d < 8; d++) {
+        const nx = x + WD_NB8[d][0], ny = y + WD_NB8[d][1];
+        if (nx < 0 || ny < 0 || nx >= C || ny >= R) continue;
+        const nk = ny * C + nx;
+        if (dist[nk] < 0) {
+          dist[nk] = dist[k] + 1;
+          lab[nk] = lab[k];
+          q.push(nk);
+        } else if (dist[nk] === dist[k] + 1 && lab[nk] !== lab[k]) {
+          lab[nk] = 3;
+        }
+      }
+    }
+    for (const b of list) {
+      if (!b.alive || b.falling || b.settled || vm[b.key]) continue;
+      if (lab[b.key] === 2 || lab[b.key] === 3) { killHidden(b); killed++; }
+    }
+    return killed;
+  }
+
+  function wdDropVisible(b, sync) {
+    b.falling = true;
+    b.structuralDrop = true;
+    b.fallColored = false;
+    b.vx = (Math.random() - 0.5) * 0.7;
+    b.vy = 0.15 + Math.random() * 0.4;
+    sync(b);
+  }
+
+  /** Warden (Nivel 9) y Boiler (Nivel 10 fase 1): cimiento = base/ruedas (franja inferior). */
+  function wardenStructuralSupport() {
+    if (!wd || wd.collapsed || !wd.visible || !wd.vis) return 0;
+    const C = WD_C, R = WD_R;
+    const vm = wd.vis[wd.active];
+    if (!vm) return 0;
+    const list = bricks;
+    const standing = (b) => b.alive && !b.falling && !b.settled;
+    let minIy = R, maxIy = 0;
+    for (const b of list) {
+      if (!vm[b.key]) continue;
+      if (b.iy < minIy) minIy = b.iy;
+      if (b.iy > maxIy) maxIy = b.iy;
+    }
+    if (maxIy < minIy) return 0;
+    const footCut = minIy + Math.floor((maxIy - minIy) * 0.80);
+    let footAlive = 0, footTotal = 0;
+    for (const b of list) {
+      if (!vm[b.key] || b.iy < footCut) continue;
+      footTotal++;
+      if (standing(b)) footAlive++;
+    }
+    const strict = footTotal > 0 && footAlive / footTotal < 0.12;
+    const sup = new Set();
+    const q = [];
+    const byCell = new Map();
+    for (const b of list) {
+      if (!vm[b.key] || !standing(b)) continue;
+      byCell.set(b.key, b);
+      const seed = strict ? b.iy >= maxIy - 1 : b.iy >= footCut;
+      if (seed) { sup.add(b); q.push(b); }
+    }
+    for (let h = 0; h < q.length; h++) {
+      const b = q[h];
+      for (let d = 0; d < 8; d++) {
+        const nx = b.ix + WD_NB8[d][0], ny = b.iy + WD_NB8[d][1];
+        if (nx < 0 || ny < 0 || nx >= C || ny >= R) continue;
+        const nb = byCell.get(ny * C + nx);
+        if (!nb || sup.has(nb)) continue;
+        sup.add(nb);
+        q.push(nb);
+      }
+    }
+    let detached = 0;
+    for (const b of list) {
+      if (!vm[b.key] || !standing(b) || sup.has(b)) continue;
+      wdDropVisible(b, wardenSyncBrick);
+      if (grid) grid[b.iy * cols + b.ix] = -1;
+      detached++;
+    }
+    const hid = detached ? wdAssignHidden(list, C, R, vm, (b) => sup.has(b), (b) => {
+      b.alive = false; b.falling = false; b.settled = false;
+      b.structuralDrop = true;
+      wardenSyncBrick(b);
+    }) : 0;
+    // Corte horizontal completo: ninguna pose debe recuperar la parte superior.
+    let cutRemoved = 0;
+    if (detached) {
+      let topSupported = R;
+      for (const b of sup) if (b.iy < topSupported) topSupported = b.iy;
+      let detachedAbove = false;
+      for (const b of list) {
+        if (vm[b.key] && b.structuralDrop && b.iy < topSupported) { detachedAbove = true; break; }
+      }
+      if (detachedAbove) {
+        for (const b of list) {
+          if (b.iy < topSupported && standing(b)) {
+            b.alive = false; b.falling = false; b.settled = false;
+            b.structuralDrop = true;
+            wardenSyncBrick(b);
+            cutRemoved++;
+          }
+        }
+      }
+    }
+    if (detached + hid + cutRemoved > 0) {
+      wd.gridDirty = true;
+      window.__hudBrickDirty = true;
+      if (detached > 80) { bumpCam(Math.min(7, detached / 70)); try { sfxCollapse(); } catch (_) {} }
+      else if (detached > 12) bumpCam(Math.min(3.5, detached / 40));
+    }
+    return detached + hid + cutRemoved;
+  }
+
+  /** Drones (Nivel 10 fase 2): vuelan → ancla = núcleo central; si el núcleo cae, la componente mayor. */
+  function droneStructuralSupport(D) {
+    if (!D || D.collapsed || !D.visible || !D.vis) return 0;
+    const C = DRONE_C, R = DRONE_R;
+    const vm = D.vis[D.active];
+    if (!vm) return 0;
+    const list = D.bricks;
+    const standing = (b) => b.alive && !b.falling && !b.settled;
+    const byCell = new Map();
+    for (const b of list) if (vm[b.key] && standing(b)) byCell.set(b.key, b);
+    if (!byCell.size) return 0;
+    const cr = { u0: 0.38, u1: 0.62, v0: 0.40, v1: 0.62 };
+    const ci0 = Math.floor(C * cr.u0), ci1 = Math.ceil(C * cr.u1);
+    const cj0 = Math.floor(R * cr.v0), cj1 = Math.ceil(R * cr.v1);
+    const sup = new Set();
+    const q = [];
+    for (const b of byCell.values()) {
+      if (b.ix >= ci0 && b.ix <= ci1 && b.iy >= cj0 && b.iy <= cj1) { sup.add(b); q.push(b); }
+    }
+    if (!q.length) {
+      const comp = new Map();
+      let best = null, bestSize = 0;
+      for (const b0 of byCell.values()) {
+        if (comp.has(b0)) continue;
+        const cells = [b0];
+        comp.set(b0, cells);
+        for (let h = 0; h < cells.length; h++) {
+          const b = cells[h];
+          for (let d = 0; d < 8; d++) {
+            const nx = b.ix + WD_NB8[d][0], ny = b.iy + WD_NB8[d][1];
+            if (nx < 0 || ny < 0 || nx >= C || ny >= R) continue;
+            const nb = byCell.get(ny * C + nx);
+            if (!nb || comp.has(nb)) continue;
+            comp.set(nb, cells);
+            cells.push(nb);
+          }
+        }
+        if (cells.length > bestSize) { bestSize = cells.length; best = cells; }
+      }
+      if (best) for (const b of best) { sup.add(b); q.push(b); }
+    }
+    for (let h = 0; h < q.length; h++) {
+      const b = q[h];
+      for (let d = 0; d < 8; d++) {
+        const nx = b.ix + WD_NB8[d][0], ny = b.iy + WD_NB8[d][1];
+        if (nx < 0 || ny < 0 || nx >= C || ny >= R) continue;
+        const nb = byCell.get(ny * C + nx);
+        if (!nb || sup.has(nb)) continue;
+        sup.add(nb);
+        q.push(nb);
+      }
+    }
+    let detached = 0;
+    for (const b of byCell.values()) {
+      if (sup.has(b)) continue;
+      wdDropVisible(b, (bb) => droneSyncBrick(D, bb));
+      detached++;
+    }
+    const hid = detached ? wdAssignHidden(list, C, R, vm, (b) => sup.has(b), (b) => {
+      b.alive = false; b.falling = false; b.settled = false;
+      b.structuralDrop = true;
+      droneSyncBrick(D, b);
+    }) : 0;
+    if (detached + hid > 0) {
+      D.gridDirty = true;
+      window.__hudBrickDirty = true;
+      if (detached > 40) { bumpCam(Math.min(6, detached / 50)); try { sfxCollapse(); } catch (_) {} }
+    }
+    return detached + hid;
+  }
+
   function wardenRecompute() {
     if (!wd) return;
     if (isL10Drones()) {
+      for (const D of wd.drones) droneStructuralSupport(D);
       let totalLive = 0;
       let allCollapsed = true;
       for (const D of wd.drones) {
@@ -7200,6 +7425,7 @@
       }
       return;
     }
+    wardenStructuralSupport();
     const live = wardenStanding();
     wd.live = live;
     structureCount = live;
@@ -7868,6 +8094,10 @@
   }
 
   function dronePlace(D) {
+    if (D && D.supportFrame !== D.active && D.visible && isL10Drones()) {
+      D.supportFrame = D.active;
+      if (droneStructuralSupport(D) > 0) wardenRecompute();
+    }
     const hy = wardenHorizonY();
     const nearT = Math.max(0, Math.min(1, (D.s - DRONE_S_FAR) / (DRONE_S_NEAR - DRONE_S_FAR)));
     const maxDim = Math.min(W * 0.46, H * 0.35);
