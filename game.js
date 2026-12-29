@@ -15,6 +15,7 @@
     {
       id: 1, name: 'Nivel 1', mech: 'mech-level1.png', bg: 'bg.jpg',
       spriteAnim: true,
+      hdBricks: true,
       animFrames: [
         { src: 'mech-level1.png?v=108',        offsetX: 71 },
         { src: 'mech-level1-step-r.png?v=108', offsetX: 0 },
@@ -6088,6 +6089,7 @@
       saFrameData = saFrameCache[lid];
       saLowerFrameData = isDual ? saLowerFrameCache[lid] : null;
       imgW = vw; imgH = vh; imgData = saFrameData[0].data;
+      await hdLoadFrames();
       return;
     }
     const packList = async (defs) => {
@@ -6124,6 +6126,7 @@
       saLowerFrameData = null;
     }
     imgW = vw; imgH = vh; imgData = saFrameData[0].data;
+    await hdLoadFrames();
   }
 
   function saBuildPack(fit, ox, oy) {
@@ -6273,6 +6276,10 @@
       bombDropped: false,
       hoverT: 0,
     };
+    if (level().hdBricks) {
+      sa.origVis = upperSample.vis.map((m) => m.slice());
+      if (hd) hd.origVis = sa.origVis;
+    }
 
     return {
       bricks: list,
@@ -13726,7 +13733,317 @@
     ctx.restore();
   }
 
+  // ═══════════════════════════════════════════════════════════════════════════
+  // HD BRICKS (prototipo Nivel 1): cada ladrillo muestra su pedazo real del PNG.
+  // Solo dibujo: no toca colisiones, conteos, soporte ni animación.
+  // Se dibuja el frame completo una vez y se recorta con una máscara por celda,
+  // así el daño (guardado por celda) queda fijo en el cuerpo al cambiar de pose.
+  // ═══════════════════════════════════════════════════════════════════════════
+  const hdImgCache = {};
+  let hd = null;
+  function hdEnabled() { return !!(level().hdBricks && level().spriteAnim && sa && !sa.dual && hd && hd.frames && hd.frames.length); }
+
+  async function hdLoadFrames() {
+    if (!level().hdBricks) { hd = null; return; }
+    const lid = level().id;
+    if (!hdImgCache[lid]) {
+      const defs = level().animFrames || [];
+      hdImgCache[lid] = await Promise.all(defs.map((d) => loadImg(d.src)));
+    }
+    const imgs = hdImgCache[lid];
+    const vw = level().animVirtW || 980, vh = level().animVirtH || 1168;
+    const defs = level().animFrames || [];
+    const frames = imgs.map((img, i) => {
+      const cv = document.createElement('canvas');
+      cv.width = vw; cv.height = vh;
+      const c = cv.getContext('2d');
+      const dx = defs[i].offsetX || 0, dy = defs[i].offsetY || 0;
+      if (defs[i].w && defs[i].h) c.drawImage(img, dx, dy, defs[i].w, defs[i].h);
+      else c.drawImage(img, dx, dy);
+      return cv;
+    });
+    hd = { frames, vw, vh, lid, layers: [], sig: [], origVis: null, maps: [], cellOf: null, stamp: 0 };
+  }
+
+  function hdHash(ix, iy, salt) {
+    let h = (ix * 374761393 + iy * 668265263 + salt * 1442695041) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    h ^= h >>> 16;
+    return ((h >>> 0) % 10000) / 10000;
+  }
+
+  // Estado visual de cada celda en un frame:
+  // 1 = ladrillo en pie visible, 2 = hueco (destruido / caído / bola oculta), 0 = fuera del frame
+  function hdCellStates(f) {
+    const C = cols, R = rows, N = C * R;
+    const st = hd.stateBuf && hd.stateBuf.length === N ? hd.stateBuf : (hd.stateBuf = new Uint8Array(N));
+    st.fill(0);
+    const vm = sa.vis[f];
+    const ov = hd.origVis ? hd.origVis[f] : null;
+    for (let i = 0; i < bricks.length; i++) {
+      const br = bricks[i];
+      const k = br.key;
+      if (vm[k]) st[k] = (br.alive && !br.falling && !br.settled) ? 1 : 2;
+      else if (ov && ov[k]) st[k] = 2; // celda de la bola oculta en este frame
+    }
+    return st;
+  }
+
+  function hdSignature(f) {
+    const st = hdCellStates(f);
+    let h = 2166136261;
+    let dmg = 0;
+    for (let i = 0; i < bricks.length; i++) {
+      const br = bricks[i];
+      const s = st[br.key];
+      const d = (br.alive && br.hp < br.maxHp) ? 1 : 0;
+      dmg += d;
+      h ^= (s + d * 4 + 1) * (br.key + 7);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0) + ':' + dmg + ':' + canvas.width + 'x' + canvas.height + ':' + originX.toFixed(2) + ':' + originY.toFixed(2) + ':' + cellScreen.toFixed(3);
+  }
+
+  // Para cada píxel del PNG virtual: a qué celda pertenece, o si es borde suave
+  // fuera de las celdas-ladrillo, de qué celda "dueña" depende.
+  function hdBuildMaps() {
+    const C = cols, R = rows, vw = hd.vw, vh = hd.vh, N = C * R;
+    const ex = new Int32Array(C + 1), ey = new Int32Array(R + 1);
+    for (let i = 0; i <= C; i++) ex[i] = Math.min(vw, Math.floor((i * vw) / C));
+    for (let j = 0; j <= R; j++) ey[j] = Math.min(vh, Math.floor((j * vh) / R));
+    ex[C] = vw; ey[R] = vh;
+    const colOf = new Int16Array(vw), rowOf = new Int16Array(vh);
+    for (let i = 0; i < C; i++) for (let x = ex[i]; x < ex[i + 1]; x++) colOf[x] = i;
+    for (let j = 0; j < R; j++) for (let y = ey[j]; y < ey[j + 1]; y++) rowOf[y] = j;
+    hd.ex = ex; hd.ey = ey;
+    hd.maps = [];
+    for (let f = 0; f < hd.frames.length; f++) {
+      const data = hd.frames[f].getContext('2d').getImageData(0, 0, vw, vh).data;
+      const owner = new Int16Array(vw * vh).fill(-1);
+      const cellIdx = new Int16Array(vw * vh);
+      // celdas ladrillo en algún frame (original)
+      const brickAny = new Uint8Array(N);
+      const vm = sa.vis[f];
+      const ov = hd.origVis ? hd.origVis[f] : vm;
+      for (let k = 0; k < N; k++) brickAny[k] = ov[k];
+      for (let y = 0; y < vh; y++) {
+        const j = rowOf[y];
+        for (let x = 0; x < vw; x++) {
+          const p = y * vw + x;
+          const i = colOf[x];
+          const k = j * C + i;
+          cellIdx[p] = k;
+          if (data[p * 4 + 3] === 0) continue;
+          if (brickAny[k]) { owner[p] = k; continue; }
+          // borde suave: dueño = celda-ladrillo más cercana (en este frame si se puede)
+          let best = -1, bestD = 1e9, bestHere = -1, bestHereD = 1e9;
+          for (let dj = -2; dj <= 2; dj++) {
+            const jj = j + dj; if (jj < 0 || jj >= R) continue;
+            for (let di = -2; di <= 2; di++) {
+              const ii = i + di; if (ii < 0 || ii >= C) continue;
+              const kk = jj * C + ii;
+              if (!brickAny[kk]) continue;
+              // distancia del píxel al rectángulo de la celda
+              const cx = Math.max(ex[ii] - x, 0, x - (ex[ii + 1] - 1));
+              const cy = Math.max(ey[jj] - y, 0, y - (ey[jj + 1] - 1));
+              const d = cx * cx + cy * cy;
+              if (d < bestD) { bestD = d; best = kk; }
+              if (vm[kk] && d < bestHereD) { bestHereD = d; bestHere = kk; }
+            }
+          }
+          owner[p] = bestHere >= 0 ? bestHere : best;
+        }
+      }
+      hd.maps.push({ owner, cellIdx, data });
+    }
+  }
+
+  function hdEnsureLayer(f) {
+    let cv = hd.layers[f];
+    if (!cv || cv.width !== canvas.width || cv.height !== canvas.height) {
+      cv = document.createElement('canvas');
+      cv.width = canvas.width; cv.height = canvas.height;
+      hd.layers[f] = cv;
+      hd.sig[f] = null;
+    }
+    return cv;
+  }
+
+  function hdRebuild(f) {
+    if (!hd.maps.length) hdBuildMaps();
+    const cv = hdEnsureLayer(f);
+    const lc = cv.getContext('2d');
+    lc.setTransform(1, 0, 0, 1, 0, 0);
+    lc.clearRect(0, 0, cv.width, cv.height);
+    const C = cols, R = rows;
+    const gw = C * cellScreen, gh = R * cellScreen;
+    lc.imageSmoothingEnabled = true;
+    lc.imageSmoothingQuality = 'high';
+    lc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    lc.drawImage(hd.frames[f], originX, originY, gw, gh);
+    lc.setTransform(1, 0, 0, 1, 0, 0);
+
+    const st = hdCellStates(f);
+    const map = hd.maps[f];
+    const owner = map.owner, cellIdx = map.cellIdx;
+    const vw = hd.vw, vh = hd.vh;
+    const img = lc.getImageData(0, 0, cv.width, cv.height);
+    const px = img.data;
+    const Wd = cv.width, Hd = cv.height;
+    const x0 = Math.max(0, Math.floor(originX * dpr) - 2), y0 = Math.max(0, Math.floor(originY * dpr) - 2);
+    const x1 = Math.min(Wd, Math.ceil((originX + gw) * dpr) + 2), y1 = Math.min(Hd, Math.ceil((originY + gh) * dpr) + 2);
+    const sx = vw / (gw * dpr), sy = vh / (gh * dpr);
+    const oxd = originX * dpr, oyd = originY * dpr;
+    // tamaño de celda en píxeles del PNG virtual
+    const cw = vw / C, ch = vh / R;
+    const ex = hd.ex, ey = hd.ey;
+    // amplitud del borde rasgado: ~14% de celda
+    const AMP = 0.16;
+    const dmgList = [];
+    for (let i = 0; i < bricks.length; i++) {
+      const br = bricks[i];
+      if (br.alive && !br.falling && !br.settled && br.hp < br.maxHp && sa.vis[f][br.key]) dmgList.push(br);
+    }
+
+    for (let y = y0; y < y1; y++) {
+      const vy = (y + 0.5 - oyd) * sy;
+      if (vy < 0 || vy >= vh) continue;
+      const vyi = vy | 0;
+      for (let x = x0; x < x1; x++) {
+        const o = (y * Wd + x) * 4;
+        if (px[o + 3] === 0) continue;
+        const vx = (x + 0.5 - oxd) * sx;
+        if (vx < 0 || vx >= vw) { px[o + 3] = 0; continue; }
+        const vxi = vx | 0;
+        const p = vyi * vw + vxi;
+        const k = cellIdx[p];
+        const s = st[k];
+        let keep = false;
+        if (s === 1) keep = true;
+        else if (s === 0) {
+          const ow = owner[p];
+          keep = ow >= 0 && st[ow] === 1;
+        }
+        // Borde rasgado: solo en la frontera entre metal en pie y un hueco.
+        // n>0 mete el hueco en el metal; n<0 deja un poco de metal dentro del hueco.
+        // n se centra en 0, así el borde visible sigue de cerca la colisión.
+        // El robot intacto no tiene huecos, así que queda idéntico al PNG.
+        const ix = k % C, iy = (k / C) | 0;
+        const selfSolid = keep;
+        const lx = vx - ex[ix], rx = ex[ix + 1] - vx;
+        const ty = vy - ey[iy], by = ey[iy + 1] - vy;
+        const tear = (dist, n, selfIsSolid, nbState) => {
+          if (selfIsSolid && nbState === 2 && n > 0 && dist < n) return false;
+          if (!selfIsSolid && s === 2 && nbState === 1 && n < 0 && dist < -n) return true;
+          return null;
+        };
+        const edgeN = (a, b, salt, along, phase) => {
+          let n = (hdHash(a, b, salt) - 0.5) * 2 * AMP + Math.sin(along * 0.85 + phase) * AMP * 0.45;
+          if (n > AMP) n = AMP;
+          if (n < -AMP) n = -AMP;
+          return n;
+        };
+        if (ix > 0 && lx < cw * AMP) {
+          const nk = k - 1;
+          const n = edgeN(ix, iy, 1, vy, ix * 1.7) * cw;
+          const r = tear(lx, n, selfSolid, st[nk]);
+          if (r !== null) keep = r;
+        }
+        if (ix < C - 1 && rx < cw * AMP) {
+          const nk = k + 1;
+          const n = edgeN(ix + 1, iy, 1, vy, (ix + 1) * 1.7) * cw;
+          const r = tear(rx, n, selfSolid, st[nk]);
+          if (r !== null) keep = r;
+        }
+        if (iy > 0 && ty < ch * AMP) {
+          const nk = k - C;
+          const n = edgeN(ix, iy, 2, vx, iy * 1.3) * ch;
+          const r = tear(ty, n, selfSolid, st[nk]);
+          if (r !== null) keep = r;
+        }
+        if (iy < R - 1 && by < ch * AMP) {
+          const nk = k + C;
+          const n = edgeN(ix, iy + 1, 2, vx, (iy + 1) * 1.3) * ch;
+          const r = tear(by, n, selfSolid, st[nk]);
+          if (r !== null) keep = r;
+        }
+        if (!keep) { px[o + 3] = 0; }
+      }
+    }
+    lc.putImageData(img, 0, 0);
+
+    // Grietas / quemaduras sutiles solo en ladrillos dañados que siguen en pie
+    if (dmgList.length) {
+      lc.setTransform(dpr, 0, 0, dpr, 0, 0);
+      for (const br of dmgList) {
+        const t = 1 - br.hp / br.maxHp;
+        const bx = br.baseX, byy = br.baseY, w = br.w, h = br.h;
+        lc.save();
+        lc.beginPath();
+        lc.rect(bx, byy, w, h);
+        lc.clip();
+        lc.strokeStyle = `rgba(18,12,8,${0.35 + 0.35 * t})`;
+        lc.lineWidth = Math.max(0.6, w * 0.08);
+        lc.beginPath();
+        const r1 = hdHash(br.ix, br.iy, 5), r2 = hdHash(br.ix, br.iy, 6);
+        lc.moveTo(bx + w * 0.1, byy + h * (0.2 + 0.3 * r1));
+        lc.lineTo(bx + w * 0.5, byy + h * (0.45 + 0.2 * r2));
+        lc.lineTo(bx + w * 0.85, byy + h * (0.25 + 0.5 * r1));
+        lc.moveTo(bx + w * 0.5, byy + h * (0.45 + 0.2 * r2));
+        lc.lineTo(bx + w * (0.35 + 0.3 * r2), byy + h * 0.9);
+        lc.stroke();
+        lc.restore();
+      }
+    }
+  }
+
+  function hdLayerForActive() {
+    const f = sa.active;
+    const sig = hdSignature(f);
+    const cv = hdEnsureLayer(f);
+    if (hd.sig[f] !== sig) {
+      hdRebuild(f);
+      hd.sig[f] = sig;
+    }
+    return cv;
+  }
+
+  function hdDrawLooseBricks() {
+    const C = cols;
+    const gw = cols * cellScreen, gh = rows * cellScreen;
+    const sxk = gw / hd.vw, syk = gh / hd.vh;
+    if (!hd.ex) hdBuildMaps();
+    const ex = hd.ex, ey = hd.ey;
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    for (const br of bricks) {
+      if (!br.alive) continue;
+      if (!br.falling && !br.settled) continue;
+      if (br.hdFrame == null) br.hdFrame = sa.active;
+      const f = Math.min(hd.frames.length - 1, br.hdFrame | 0);
+      const ix = br.ix, iy = br.iy;
+      // incluir un margen para bordes suaves asignados a esta celda
+      const m = 2;
+      const sx0 = Math.max(0, ex[ix] - m), sy0 = Math.max(0, ey[iy] - m);
+      const sx1 = Math.min(hd.vw, ex[ix + 1] + m), sy1 = Math.min(hd.vh, ey[iy + 1] + m);
+      const dx = br.x + (sx0 - ex[ix]) * sxk;
+      const dy = br.y + (sy0 - ey[iy]) * syk;
+      const dw = (sx1 - sx0) * sxk, dh = (sy1 - sy0) * syk;
+      // recortar al rectángulo de la celda + margen, pero sin invadir celdas vecinas que eran ladrillo
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(br.x - m * sxk, br.y - m * syk, br.w + 2 * m * sxk, br.h + 2 * m * syk);
+      ctx.clip();
+      if (br.settled) ctx.globalAlpha = 0.9;
+      ctx.drawImage(hd.frames[f], sx0, sy0, sx1 - sx0, sy1 - sy0, dx, dy, dw, dh);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   function drawLooseBricks() {
+    if (hdEnabled()) { hdDrawLooseBricks(); return; }
     for (const br of bricks) {
       if (!br.alive) continue;
       if (!br.falling && !br.settled) continue;
@@ -13921,6 +14238,10 @@
   }
 
   function drawStructureLayer() {
+    if (hdEnabled()) {
+      drawOneBrickLayer(hdLayerForActive());
+      return;
+    }
     if (level().dualLayer && (brickLayerLower || brickLayerUpper)) {
       // Lower first, upper on top — same transform
       drawOneBrickLayer(brickLayerLower);
