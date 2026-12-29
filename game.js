@@ -658,7 +658,12 @@
         const t = l8HandsTotals();
         if (t.start > 0) { start = t.start; left = t.live; }
       }
-      const pct = Math.max(0, Math.min(100, Math.round((left / start) * 100)));
+      let pct = Math.max(0, Math.min(100, Math.round((left / start) * 100)));
+      if (level().queenBoss && l8Phase === 'torso') {
+        // Pecho/armadura: 3 ángulos juntos, igual que la prueba de fin de fase
+        pct = l8TorsoSharedPct();
+        if (start <= 1) start = l8TorsoAngleTotals().start;
+      }
       const label = l8PhaseLabel();
       const fill = phaseBarEl.querySelector('.phase-fill');
       const txt = phaseBarEl.querySelector('.phase-label');
@@ -2097,6 +2102,8 @@
     }
     // Pecho limpio → resto de armadura blanca
     if (level().queenBoss && l8Phase === 'torso' && l8TorsoStage === 'chest') {
+      if (l8ChestCheckAuto()) return;
+      if (l8OtherAnglesHaveBricks()) return;
       beginL8ArmorRestPhase();
       return;
     }
@@ -2273,6 +2280,7 @@
       return;
     }
     if (level().queenBoss && l8Phase === 'torso' && l8TorsoStage === 'chest') {
+      if (l8OtherAnglesHaveBricks() || l8TorsoAngleTotals().live > 0) return;
       beginL8ArmorRestPhase();
       return;
     }
@@ -2421,6 +2429,120 @@
     return true;
   }
 
+  // L8 pecho/armadura: el % restante se mide sobre los TRES ángulos juntos (frente+izq+der).
+  // Antes el HUD usaba solo el ángulo visible (cada ángulo tiene su propio total), así que un
+  // costado ya limpio mostraba 0% mientras otros ángulos conservaban ladrillos y la fase seguía.
+  const L8_CHEST_AUTO_AT = 0.20;
+  let l8ChestAutoDone = false;
+  let l8ChestAutoPending = false;
+  function l8TorsoAngleTotals() {
+    let live = 0, start = 0;
+    const seen = [];
+    const add = (S) => {
+      if (!S || !S.bricks || seen.indexOf(S) >= 0) return;
+      seen.push(S);
+      start += (S.structureStartCount | 0) || S.bricks.length;
+      for (const br of S.bricks) if (br.alive && !br.falling && !br.settled) live++;
+    };
+    if (l8AnglePacks) { add(l8AnglePacks.front); add(l8AnglePacks.left); add(l8AnglePacks.right); }
+    for (const S of structures) if (S && (S.l8Torso || S.l8ArmorRest)) add(S);
+    if (!seen.length) {
+      start = structureStartCount || bricks.length;
+      for (const br of bricks) if (br.alive && !br.falling && !br.settled) live++;
+    }
+    return { live, start };
+  }
+  /** % que muestra el HUD para pecho/armadura (redondeado). */
+  function l8TorsoSharedPct() {
+    const t = l8TorsoAngleTotals();
+    if (!(t.start > 0)) return 100;
+    let pct = Math.max(0, Math.min(100, Math.round((t.live / t.start) * 100)));
+    // Mientras quede algún ladrillo vivo en cualquier ángulo, nunca mostrar 0%.
+    if (t.live > 0 && pct < 1) pct = 1;
+    return pct;
+  }
+  function l8TorsoPhaseActive() {
+    return !!(level().queenBoss && l8Phase === 'torso' && !l8Intro && !l8Fade && !l8Skel && !l8Finale);
+  }
+  function l8BlastRemainingTorsoBricks() {
+    const seen = [];
+    const blast = (S) => {
+      if (!S || !S.bricks || seen.indexOf(S) >= 0) return;
+      seen.push(S);
+      let k = 0;
+      for (const br of S.bricks) {
+        if (!br.alive || br.falling || br.settled) continue;
+        if ((k++ % 9) === 0) {
+          try { spawnDust(br.x + br.w / 2, br.y + br.h / 2, br.color, 4, { spread: 1.8, up: 2.2 }); } catch (_) {}
+        }
+        br.alive = false;
+        br.falling = false;
+        br.settled = false;
+      }
+    };
+    if (l8AnglePacks) { blast(l8AnglePacks.front); blast(l8AnglePacks.left); blast(l8AnglePacks.right); }
+    for (const S of structures) blast(S);
+    try {
+      for (let i = 0; i < 6; i++) {
+        const x = W * (0.3 + Math.random() * 0.4), y = H * (0.18 + Math.random() * 0.4);
+        if (typeof spawnShopBombBlast === 'function') spawnShopBombBlast(x, y);
+        else spawnDust(x, y, 'rgb(255,120,40)', 30, { spread: 2.4, up: 3.0, big: true });
+      }
+    } catch (_) {}
+    bumpCam(7);
+    structureCount = 0;
+    try { updateHud(); } catch (_) {}
+  }
+  /** Pecho: ≤20% restante (los 3 ángulos juntos, mismo número que el HUD) → lo que queda
+   *  revienta y pasa al resto de armadura. También si ya no queda ningún ladrillo vivo. */
+  function l8ChestCheckAuto() {
+    if (!l8TorsoPhaseActive() || l8TorsoStage !== 'chest' || l8SpawnBusy || won || gameOver) return false;
+    // Ya reventó y espera el cambio a armadura: nadie más debe adelantar la transición
+    if (l8ChestAutoDone) return true;
+    if (!structures.length || !bricks.length) return false;
+    const t = l8TorsoAngleTotals();
+    if (!(t.start > 0)) return false;
+    const pct = l8TorsoSharedPct();
+    if (t.live > 0 && pct > Math.round(L8_CHEST_AUTO_AT * 100)) return false;
+    l8ChestAutoDone = true;
+    l8BlastRemainingTorsoBricks();
+    hint.classList.add('show');
+    hint.innerHTML = '<strong>¡Pecho destruido!</strong><span>La armadura revienta…</span>';
+    // Breve pausa para que se vea la explosión antes de montar el resto de armadura
+    setTimeout(() => {
+      if (l8Phase !== 'torso' || l8TorsoStage !== 'chest' || won || gameOver) return;
+      beginL8ArmorRestPhase();
+      if (l8TorsoStage === 'chest') {
+        // No pudo cambiar (p. ej. spawn ocupado): reintentar desde el vigilante
+        l8ChestAutoDone = false;
+        l8ChestAutoPending = true;
+      }
+    }, 700);
+    return true;
+  }
+  /** Armadura: sin umbral nuevo; solo respaldo si ya no queda ningún ladrillo vivo en ningún ángulo. */
+  function l8ArmorCheckDone() {
+    if (!l8TorsoPhaseActive() || l8TorsoStage !== 'armor' || l8SpawnBusy || won || gameOver) return false;
+    if (!structures.length || !bricks.length) return false;
+    const t = l8TorsoAngleTotals();
+    if (!(t.start > 0) || t.live > 0) return false;
+    beginL8FinaleCinematic();
+    return true;
+  }
+  // Vigilante: cubre cambios de ángulo, pérdida de vida, carga de partida o transiciones
+  // donde nadie llamó a maybeWin justo al cruzar el umbral.
+  setInterval(() => {
+    try {
+      if (!l8TorsoPhaseActive() || paused || won || gameOver) return;
+      if (l8TorsoStage === 'chest') {
+        if (l8ChestAutoPending) l8ChestAutoPending = false;
+        l8ChestCheckAuto();
+      } else if (l8TorsoStage === 'armor') {
+        l8ArmorCheckDone();
+      }
+    } catch (_) {}
+  }, 250);
+
   function maybeWin() {
     if (won || gameOver || outro === 'done' || l6Transit) return;
     if (l8Finale || l8Skel) return;
@@ -2441,6 +2563,8 @@
       if (l8HandsCheckAuto()) return;
       // L8 cabeza: ≤15% restante → se desmorona lo poco que queda y pasa a torso
       if (l8HeadCheckAuto()) return;
+      // L8 pecho: ≤20% restante (3 ángulos juntos) → revienta lo que queda y pasa a armadura
+      if (l8ChestCheckAuto()) return;
       // Torso: if ≤50% remaining, keep playing until cleared (no early win)
       return;
     }
@@ -2456,11 +2580,15 @@
     }
     // L8 pecho limpio → resto de armadura blanca
     if (level().queenBoss && l8Phase === 'torso' && l8TorsoStage === 'chest') {
+      if (l8ChestCheckAuto()) return;
       if (l8OtherAnglesHaveBricks()) return;
       beginL8ArmorRestPhase();
       return;
     }
-    if (level().queenBoss && l8Phase === 'torso' && l8TorsoStage === 'armor' && l8OtherAnglesHaveBricks()) return;
+    if (level().queenBoss && l8Phase === 'torso' && l8TorsoStage === 'armor') {
+      if (l8OtherAnglesHaveBricks()) return;
+      if (l8TorsoAngleTotals().live > 0) return;
+    }
     // L6: wave 1 clear → finishOutro → l6PhaseTransition (camera + waves 2–3).
     // After wave 2+, wait for remaining pawn spawns before rook phase.
     // Rook phase: once towers are clear, always advance to chess (don't gate on spawn counter).
@@ -3504,6 +3632,7 @@
     l8HeadStartCount = 0;
     l8TorsoStartCount = 0;
     l8TorsoStage = 'chest';
+    l8ChestAutoDone = false;
     l8Finale = null;
     l8Skel = null;
     l8Lasers = [];
@@ -4212,6 +4341,7 @@
     l8LasersDone = false;
     l8TorsoStartCount = 0;
     l8TorsoStage = 'chest';
+    l8ChestAutoDone = false;
     l8TorsoQuakeT = 0;
     l8ExtraDust = [];
     window.__l8LaserImmuneUntil = 0;
@@ -4797,6 +4927,7 @@
     if (l8Phase === 'head') syncL8HeadToQueen();
     else if (l8Phase === 'torso') syncL8TorsoToQueen();
     refreshTotalStructureCount();
+    if (l8Phase === 'torso') { try { maybeWin(); updateHud(); } catch (_) {} }
   }
 
   function updateL8QueenMotion(dt) {
@@ -10987,6 +11118,23 @@
     return n;
   }
 
+  // Faltaba la definición (ReferenceError en cada reconstrucción del esqueleto final).
+  function rebuildSkelLayer() {
+    if (!brickLayer) {
+      brickLayer = document.createElement('canvas');
+      brickLayer.width = Math.floor(W * dpr);
+      brickLayer.height = Math.floor(H * dpr);
+    }
+    const lctx = brickLayer.getContext('2d');
+    lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    lctx.clearRect(0, 0, W, H);
+    for (const br of bricks) {
+      if (!br.alive || br.falling || br.settled) continue;
+      lctx.fillStyle = br.color;
+      lctx.fillRect(br.baseX - 0.35, br.baseY - 0.35, br.w + 0.7, br.h + 0.7);
+    }
+  }
+
   function updateL8Skeleton(dt) {
     const S = l8Skel;
     if (!S) return;
@@ -11777,6 +11925,7 @@
         : [grid];
 
       for (const scanGrid of gridsToScan) {
+      if (!scanGrid) continue; // sin rejilla (entre fases L8) → nada que golpear
       for (let iy = iy0; iy <= iy1; iy++) {
         if (iy < 0 || iy >= rows) continue;
         for (let ix = ix0; ix <= ix1; ix++) {
@@ -11887,6 +12036,7 @@
             ? [gridUpper, gridLower]
             : [grid];
           for (const scanGrid of gridsToScan) {
+      if (!scanGrid) continue; // sin rejilla (entre fases L8) → nada que golpear
             for (let iy = iy0; iy <= iy1; iy++) {
               if (iy < 0 || iy >= rows) continue;
               for (let ix = ix0; ix <= ix1; ix++) {
@@ -13285,6 +13435,7 @@
         ? [gridUpper, gridLower]
         : [grid];
       for (const scanGrid of gridsToScan) {
+      if (!scanGrid) continue; // sin rejilla (entre fases L8) → nada que golpear
         for (let iy = iy0; iy <= iy1; iy++) {
           if (iy < 0 || iy >= rows) continue;
           for (let ix = ix0; ix <= ix1; ix++) {
@@ -14687,6 +14838,7 @@
       : [grid];
     const seen = new Set();
     for (const scanGrid of gridsToScan) {
+      if (!scanGrid) continue; // sin rejilla (entre fases L8) → nada que golpear
       if (!scanGrid) continue;
       for (let iy = iy0; iy <= iy1; iy++) {
         for (let ix = ix0; ix <= ix1; ix++) {
@@ -14780,6 +14932,7 @@
       : [grid];
     const seen = new Set();
     for (const scanGrid of gridsToScan) {
+      if (!scanGrid) continue; // sin rejilla (entre fases L8) → nada que golpear
       if (!scanGrid) continue;
       for (let iy = iy0; iy <= iy1; iy++) {
         for (let ix = ix0; ix <= ix1; ix++) {
@@ -15126,6 +15279,7 @@
         }
       } else {
         l8TorsoStage = 'chest';
+        l8ChestAutoDone = false;
         const S = await spawnL8Torso();
         if (S) {
           if (boss.dead) applyDeadBitsetToStructure(S, boss.dead, boss.total);
@@ -15147,6 +15301,7 @@
       const t = l8HandsTotals();
       if (t.start > 0) return Math.max(0, Math.min(100, Math.round((t.live / t.start) * 100)));
     }
+    if (level().queenBoss && l8Phase === 'torso') return l8TorsoSharedPct();
     const start = structureStartCount || 1;
     const left = structureCount || 0;
     return Math.max(0, Math.min(100, Math.round((left / start) * 100)));
