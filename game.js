@@ -984,7 +984,7 @@
   let l8Skel = null; // { stage, stageT, region, dirty } desmorone automático esqueleto
   let l8HeadFrac = 0.132; // solo corona+cara (antes de hombros/pecho) // crown+face (~top 24%) // crown+face ≈ top 15.5% of queen sprite
   let l8TorsoHeadFrac = 0.13; // cabeza visible (capa de abajo)
-  let l8ChestV0 = 0.13; // bajo la cabeza
+  let l8ChestV0 = 0.15; // bajo el casco coronado del frente nuevo (mismo inicio que los lados)
   let l8ChestV1 = 0.46; // antes de cintura/falda
   let l8Lasers = []; // {x0,y0,x1,y1,t,dur,w} brief diagonal (head) OR bounce beams (torso)
   let l8LaserCd = 0;
@@ -1188,9 +1188,9 @@
       return Promise.all([
         loadImg(level().queen || 'mech-level8-queen.png'),
         loadImg(level().queenUnder || 'mech-level8-queen-under.png').catch(() => null),
-        loadImg('mech-level8-queen-torso.png').catch(() => null),
-        loadImg('mech-level8-queen-torso-under.png').catch(() => null),
-        loadImg('mech-level8-queen-skeleton.png').catch(() => null),
+        loadImg('mech-level8-queen-front.png').catch(() => null),
+        loadImg('mech-level8-queen-front-under.png').catch(() => null),
+        loadImg('mech-level8-queen-front-under.png').catch(() => null),
         loadImg('mech-level8-queen-right.png').catch(() => null),
         loadImg('mech-level8-queen-under-right.png').catch(() => null),
         loadImg('mech-level8-queen-left.png').catch(() => null),
@@ -3550,9 +3550,19 @@
         headClipFrac: 0.142,
       };
     }
+    if (torsoMode) {
+      // Frente post-cabeza: sprite nuevo en el mismo lienzo 1077x1600 que los lados,
+      // con casco coronado. Se alinea y se recorta igual que los perfiles.
+      return {
+        outer: l8QueenTorsoImg,
+        under: l8QueenTorsoUnderImg,
+        isSide: true,
+        headClipFrac: 0.142,
+      };
+    }
     return {
-      outer: torsoMode ? l8QueenTorsoImg : l8QueenImg,
-      under: torsoMode ? l8QueenTorsoUnderImg : l8QueenUnderImg,
+      outer: l8QueenImg,
+      under: l8QueenUnderImg,
       isSide: false,
       headClipFrac: l8HeadFrac,
     };
@@ -4253,7 +4263,7 @@
     if (l8SpawnBusy) return null;
     l8SpawnBusy = true;
     try {
-      await loadMechSrc('mech-level8-queen-torso.png', 1800);
+      await loadMechSrc('mech-level8-queen-front.png', 1800);
       const q = l8QueenDrawParams();
       if (!q || !imgW || !imgH) return null;
 
@@ -5008,7 +5018,7 @@
     if (l8SpawnBusy) return null;
     l8SpawnBusy = true;
     try {
-      await loadMechSrc('mech-level8-queen-torso.png', 1800);
+      await loadMechSrc('mech-level8-queen-front.png', 1800);
       const q = l8QueenDrawParams();
       if (!q || !imgW || !imgH) return null;
 
@@ -5228,9 +5238,10 @@
       { u: 0.449, v: 0.095 },
     ];
     // Torso sprites (outer): start ~L 0.40/0.18 R 0.49/0.18 — refine via red pixels if needed
+    // Ojos rojos del cráneo del frente nuevo (medidos sobre el endoesqueleto frontal)
     const torsoEyes = [
-      { u: 0.402, v: 0.181 },
-      { u: 0.488, v: 0.175 },
+      { u: 0.469, v: 0.076 },
+      { u: 0.514, v: 0.075 },
     ];
     const useUnder = (l8Phase === 'head' || l8Phase === 'flash' || l8EyeFlashT > 0 || l8Phase === 'torso');
     let eyes;
@@ -10829,7 +10840,7 @@
       ? 'mech-level8-queen-under-right.png'
       : (l8Angle === 'left' && l8QueenUnderLeftImg && l8QueenUnderLeftImg.naturalWidth)
         ? 'mech-level8-queen-under-left.png'
-        : 'mech-level8-queen-skeleton.png';
+        : 'mech-level8-queen-front-under.png';
     await loadMechSrc(skelSrc, 1600);
     if (!imgW || !imgH || !imgData) throw new Error('no skeleton imgData');
 
