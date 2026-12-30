@@ -446,6 +446,7 @@
       elecSparks = elecSparks.filter(p => p.id !== old.id);
     }
     elecEmit(e);
+    SFX.play('chispas', a.x);
     return e;
   }
   let elecIds = 0;
@@ -569,6 +570,7 @@
     }
     const b = { a, target, kind, dx, dy, age: 0, dur, times, variants, baseDX: dx, baseDY: dy };
     elecBolts.push(b);
+    SFX.thunder(a.x);
     if (elecBolts.length > 2) elecBolts.shift();
     const now = performance.now();
     elecScreenTimes = elecScreenTimes.filter(t => now - t < 1000);
@@ -1314,8 +1316,6 @@
   let dailyDealId = null;
   let dailyDealDate = '';
   let softFailVisible = false;
-  let audioCtx = null;
-  let audioUnlocked = false;
   let phaseBarEl = null;
   let comboHudEl = null;
   let powerBarsEl = null;
@@ -1364,36 +1364,39 @@
   function persistRecords() {
     try { localStorage.setItem(LS_RECORDS, JSON.stringify(bestRecords)); } catch (_) {}
   }
-  function unlockAudio() {
-    if (audioUnlocked) return;
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      if (!audioCtx) audioCtx = new AC();
-      if (audioCtx.state === 'suspended') audioCtx.resume();
-      audioUnlocked = true;
-    } catch (_) { audioUnlocked = false; }
+  const noopSound = () => false;
+  const SFX = window.createMecharoidAudio ? window.createMecharoidAudio(() => W) :
+    {play:noopSound,explosion:noopSound,clear:noopSound,load:noopSound,reset:noopSound,title:noopSound,thunder:noopSound,gameOver:noopSound,win:noopSound,ambience:noopSound};
+  let sfxChestLast = -Infinity, sfxEnemyExplosion = false, sfxSmallExplosion = false, sfxFullLifeLoss = false;
+  function sfxHit() { SFX.play('golpe', ball ? ball.x : W / 2); }
+  function sfxCombo() {
+    const x = ball ? ball.x : W / 2;
+    SFX.play('golpe', x);
+    SFX.play('combo', x);
   }
-  function playTone(freq, dur, type, gain) {
-    try {
-      if (!audioCtx) return;
-      const o = audioCtx.createOscillator();
-      const g = audioCtx.createGain();
-      o.type = type || 'square';
-      o.frequency.value = freq;
-      g.gain.value = gain != null ? gain : 0.04;
-      o.connect(g); g.connect(audioCtx.destination);
-      const t0 = audioCtx.currentTime;
-      g.gain.setValueAtTime(g.gain.value, t0);
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + (dur || 0.08));
-      o.start(t0); o.stop(t0 + (dur || 0.08) + 0.02);
-    } catch (_) {}
+  function sfxNearMiss() { SFX.play('casi', ball ? ball.x : W / 2); }
+  function sfxPhase() { sfxWin(); }
+  function sfxCoin() { SFX.play('moneda', ball ? ball.x : W / 2); }
+  function sfxCollapse(x) { SFX.play('desgarre', Number.isFinite(x) ? x : (ball ? ball.x : W / 2)); }
+  function sfxWin() {
+    const x = W / 2, y = groundY ? groundY * .5 : H * .5;
+    const d = paddle ? Math.min(1, Math.hypot(x-paddle.x-paddle.w/2, y-paddle.y) / (Math.hypot(W,H)||1)) : .5;
+    SFX.win(x, .15 + .15*d);
   }
-  function sfxHit() { playTone(220 + Math.min(400, comboCount * 18), 0.05, 'triangle', 0.035); }
-  function sfxCombo() { playTone(320 + comboCount * 40, 0.09, 'sawtooth', 0.04); }
-  function sfxNearMiss() { playTone(140, 0.12, 'sine', 0.03); playTone(90, 0.1, 'triangle', 0.02); }
-  function sfxPhase() { playTone(180, 0.15, 'square', 0.05); setTimeout(() => playTone(260, 0.18, 'square', 0.045), 80); }
-  function sfxCoin() { playTone(880, 0.06, 'sine', 0.03); }
+  function sfxChunkFall(x, size) {
+    if (size >= 12) {
+      SFX.play('caida', x);
+      if (size >= 120) sfxCollapse(x);
+    }
+  }
+  function sfxChunkLand(x, size) {
+    if (!hdSkyLevel()) SFX.play(size >= 120 ? 'pieza-grande' : 'aterrizaje', x, 0, size < 12 ? .55 : 1);
+  }
+  function sfxExplosion(x, y) {
+    SFX.explosion(sfxEnemyExplosion ? 'enemy' : 'player', x, y,
+      paddle ? paddle.x + paddle.w / 2 : W / 2, paddle ? paddle.y : H,
+      sfxSmallExplosion ? .55 : 1, Math.hypot(W, H));
+  }
 
   function ensureJuiceHud() {
     if (!phaseBarEl) {
@@ -1675,6 +1678,7 @@
     const h = hashStr(today + ':chest:' + (score | 0));
     const pick = cheap[h % cheap.length];
     backpack.push(pick.id);
+    SFX.play('tienda');
     dailyChestBought = today;
     try { localStorage.setItem(LS_DAILY_CHEST, today); } catch (_) {}
     updateHud();
@@ -3205,6 +3209,7 @@
       return;
     }
     outro = 'slowmo';
+    sfxWin();
     outroT = 0;
     bombs = [];
     if (ball) { ball.vx = 0; ball.vy = 0; }
@@ -3979,6 +3984,7 @@
   async function l6PhaseTransition() {
     if (l6Transit) return;
     l6Transit = true;
+    SFX.play('fase', W / 2);
     clearL6Timers();
     bombs = [];
     playerBomb = null;
@@ -4186,6 +4192,7 @@
   async function l6RookPhase() {
     if (l6RookStarted) return;
     l6RookStarted = true;
+    SFX.play('fase', W / 2);
     l6Phase = 'rooks';
     l6RooksSpawned = 0;
     l6RookMode = null;
@@ -4286,6 +4293,7 @@
     if (l6ChessStarted) return;
     // Begin transit first; only then mark started (avoid half-state)
     l6Transit = true;
+    SFX.play('fase', W / 2);
     l6ChessStarted = true;
     clearL6Timers();
     bombs = [];
@@ -5340,6 +5348,7 @@
     if (particles && particles.length > 80) particles = particles.slice(-80);
     l8ExtraDust = [];
     l8Phase = 'head';
+    SFX.play('fase', W / 2);
     l8Angle = 'front';
     l8AngleHold = 0;
     l8AnglePacks = null;
@@ -5639,6 +5648,7 @@
     clearL8HandStructures();
     // Fase lógica = torso (el fundido negro lo pinta l8Fade, no l8Phase)
     l8Phase = 'torso';
+    SFX.play('fase', W / 2);
     l8Angle = 'front';
     l8AngleHold = 0;
     l8AnglePacks = null;
@@ -6432,6 +6442,7 @@
     outroT = 0;
     window.__outroDust = false;
     l8TorsoStage = 'armor';
+    SFX.play('fase', W / 2);
     l8Angle = 'front';
     l8AngleHold = 0;
     l8AnglePacks = null;
@@ -6852,6 +6863,7 @@
           eyeIdx,
         });
         l8LaserCd = 1.55 + Math.random() * 1.4;
+        SFX.play('laser-enemigo', e.x);
         bumpCam(1.4);
       }
       return;
@@ -8020,6 +8032,7 @@
   function spawnCrawlerHatchBomb() {
     if (gameOver || won || !launched || l6Transit || l8Intro) return;
     const pos = saCrawlerHatchPos();
+    SFX.play('bomba-enemiga', pos.x);
     bombs.push({
       x: pos.x,
       y: pos.y,
@@ -9793,6 +9806,8 @@
       age: 0,
       trail: [],
     });
+    SFX.play('laser-enemigo', tp.x);
+    SFX.play('drone', tp.x);
     spawnDust(tp.x, tp.y, 'rgb(255,220,90)', 10, { spread: 1.5, up: 0.8, big: false, long: false, jitter: 8 });
   }
 
@@ -11370,6 +11385,13 @@
   };
 
   function buildLevel() {
+    try { return buildLevelContents(); }
+    finally {
+      if (typeof SFX.ambience === 'function') SFX.ambience(!titleActive && nightActive());
+    }
+  }
+  function buildLevelContents() {
+    SFX.reset(false);
     resetHitRate();
     if (level().dualLayer && hd && hd.lower) {
       const old = hd;
@@ -11869,6 +11891,7 @@
       ds: bombExplosionDepthScale(y, x),
     });
     if (bombExplosions.length > 18) bombExplosions.shift();
+    sfxExplosion(x, y);
   }
 
   function updateBombExplosions(dt) {
@@ -12204,6 +12227,7 @@
     l8Phase = 'torso';
     l8TorsoStage = 'armor';
     hint.classList.remove('show');
+    sfxWin();
     l8Finale = {
       t: 0,
       stage: 'black', // black | chest | rise | explode | done
@@ -12753,6 +12777,7 @@
   function triggerHurtFX(fullHeart) {
     syncCrackIntensity();
     hurtFlash = fullHeart ? 0.32 : 0.22;
+    if (!sfxFullLifeLoss && lives > 0.001) SFX.play('dano', paddle ? paddle.x + paddle.w / 2 : W / 2);
     bumpCam(fullHeart ? 3.2 : 2.4);
     const n = Math.max(2, Math.floor(2 + crackIntensity * 7 + (fullHeart ? 3 : 0)));
     const ix = paddle
@@ -12919,6 +12944,7 @@
     if (lives > 0.001) return false;
     lives = 0;
     gameOver = true;
+    SFX.gameOver();
     launched = false;
     bombs = [];
     clearLaserCannons();
@@ -12932,6 +12958,7 @@
   function loseLife() {
     if (shieldCharges > 0) {
       shieldCharges--;
+      SFX.play('escudo', paddle ? paddle.x + paddle.w / 2 : W / 2);
       hint.classList.add('show');
       hint.innerHTML = '<strong>Escudo</strong><span>Daño bloqueado</span>';
       setTimeout(() => { if (!paused) hint.classList.remove('show'); }, 900);
@@ -12939,9 +12966,11 @@
     }
     resetCombo();
     lives = Math.max(0, lives - 1);
-    triggerHurtFX(true);
+    sfxFullLifeLoss = true;
+    try { triggerHurtFX(true); } finally { sfxFullLifeLoss = false; }
     updateHud();
     if (checkGameOver()) return;
+    SFX.play('vida', paddle ? paddle.x + paddle.w / 2 : W / 2);
     launched = false;
     paddleLaunchGrace = 0;
     stickBallToPaddle();
@@ -12952,6 +12981,7 @@
   function loseQuarterLife() {
     if (shieldCharges > 0) {
       shieldCharges--;
+      SFX.play('escudo', paddle ? paddle.x + paddle.w / 2 : W / 2);
       triggerHurtFX(false); // show impact even when shield consumes the hit
       updateHud();
       return false;
@@ -12967,6 +12997,7 @@
   function loseHalfLife() {
     if (shieldCharges > 0) {
       shieldCharges--;
+      SFX.play('escudo', paddle ? paddle.x + paddle.w / 2 : W / 2);
       triggerHurtFX(false); // show impact even when shield consumes the hit
       updateHud();
       return false;
@@ -13071,7 +13102,13 @@
     if (level().queenBoss && l8Phase === 'torso' && l8TorsoStage === 'chest' && !(playerBomb && playerBomb.alive) && Math.random() < 0.38) {
       bumpCam(2.8 + Math.random() * 3.2);
       if (typeof spawnShopBombBlast === 'function') {
-        spawnShopBombBlast(hx, hy);
+              const nowSfx = performance.now();
+              if (nowSfx - sfxChestLast > 1200) {
+                sfxChestLast = nowSfx;
+                sfxSmallExplosion = true;
+                try { sfxExplosion(hx, hy); } finally { sfxSmallExplosion = false; }
+              }
+              spawnShopBombBlast(hx, hy);
         if (Math.random() < 0.45) spawnShopBombBlast(hx + (Math.random() - 0.5) * 28, hy - 10 - Math.random() * 20);
       } else {
         spawnDust(hx, hy, 'rgb(255,120,40)', 36, { spread: 2.4, up: 3.2, big: true, long: true, jitter: 18 });
@@ -13092,6 +13129,7 @@
         if (level().queenBoss && l8Phase === 'head') { l8HeadClusterChip(br); bumpL8Recoil((ball ? Math.sign(ball.vx || 1) : 1) * 1.6, -1.4); }
     else if (level().queenBoss && l8Phase === 'torso') { bumpL8Recoil((ball ? Math.sign(ball.vx || 1) : 1) * 1.3, -1.0); }
         destroyBrick(br, 0);
+        SFX.play('romper', ball ? ball.x : hx);
         spawnCoinFly(hx, hy, 2 + (comboMult > 2 ? 2 : 0));
       } else {
         drawBrickToLayer(br);
@@ -13221,6 +13259,7 @@
     candidates.sort((a, b) => a.x - b.x);
     const pickPool = candidates.slice(0, Math.max(8, (candidates.length * 0.35) | 0));
     const src = pickPool[(Math.random() * pickPool.length) | 0];
+    SFX.play('bomba-enemiga', src.x + src.w / 2);
     bombs.push({
       x: src.x + src.w / 2,
       y: src.y + src.h / 2,
@@ -13450,6 +13489,7 @@
         if (b.speed == null) b.speed = 7.44;
         bounceWithPaddleEnglish(b, true);
         b.reflected = true;
+        SFX.play('devolver-bomba', b.x);
         spawnMetalSparks(b.x, paddle.y);
       }
 
@@ -13508,7 +13548,8 @@
           struck = tryHit();
         }
         if (struck) {
-          explodeAt(b.x, b.y);
+          sfxEnemyExplosion = true;
+          try { explodeAt(b.x, b.y); } finally { sfxEnemyExplosion = false; }
           b.alive = false;
         }
       }
@@ -13517,7 +13558,8 @@
 
       if (b.y - b.r > H + 6) {
         if (!b.reflected) {
-          spawnBombExplosionFx(b.x, Math.min(H - 18, (groundY || H) - 10), EXPLODE_R * 0.85);
+          sfxEnemyExplosion = true;
+          try { spawnBombExplosionFx(b.x, Math.min(H - 18, (groundY || H) - 10), EXPLODE_R * 0.85); } finally { sfxEnemyExplosion = false; }
           spawnMetalSparks(b.x, Math.min(H - 18, (groundY || H) - 10));
           bumpCam(4.2);
           loseQuarterLife();
@@ -13632,6 +13674,7 @@
         spawnLandingBurst(br);
       }
     }
+    if (landed > 0) sfxChunkLand(landX / landed, landed);
     // Nube grande si caen muchos a la vez
     if (landed >= 12) {
       const cloudK = despawnAtGround ? 0.85 : 1.6 + Math.min(2.5, landed / 40);
@@ -14436,9 +14479,9 @@
       ball.x += (ball.vx * dt * 60) / steps;
       ball.y += (ball.vy * dt * 60) / steps;
 
-      if (ball.x - ball.r < 0) { ball.x = ball.r; ball.vx = Math.abs(ball.vx); }
-      if (ball.x + ball.r > W) { ball.x = W - ball.r; ball.vx = -Math.abs(ball.vx); }
-      if (ball.y - ball.r < 0) { ball.y = ball.r; ball.vy = Math.abs(ball.vy); }
+      if (ball.x - ball.r < 0) { ball.x = ball.r; ball.vx = Math.abs(ball.vx); SFX.play('pared', ball.x); }
+      if (ball.x + ball.r > W) { ball.x = W - ball.r; ball.vx = -Math.abs(ball.vx); SFX.play('pared', ball.x); }
+      if (ball.y - ball.r < 0) { ball.y = ball.r; ball.vy = Math.abs(ball.vy); SFX.play('pared', ball.x); }
 
       if (
         paddleLaunchGrace <= 0 &&
@@ -14455,6 +14498,7 @@
           if (fromAbove) ball.y = paddle.y - ball.r - 0.5;
           else ball.y = paddle.y + paddle.h + ball.r + 0.5;
           const ang = bounceWithPaddleEnglish(ball, fromAbove);
+          SFX.play('paleta', ball.x);
           ballLastAng = ang;
           ballStallT = 0;
           spawnMetalSparks(ball.x, fromAbove ? paddle.y : paddle.y + paddle.h);
@@ -16045,6 +16089,7 @@
     };
     for (const br of group) br.hdChunk = chunk;
     hd.chunks.push(chunk);
+    sfxChunkFall(cx, group.length);
     if (!tiny && !hdSkyLevel()) hdPlanFragments(chunk);
     if (tiny) {
       spawnDust(gcx, gcy, 'rgb(150,120,90)', 8, { spread: 1.4, up: 0.6, jitter: 8 });
@@ -16139,6 +16184,7 @@
   }
 
   function hdImpactChunk(chunk) {
+    sfxChunkLand(chunk.cx, chunk.members.length);
     const ix = chunk.cx, iy = groundY - 6;
     spawnGroundCloud(ix, 1.5);
     spawnDust(ix, groundY - 8, 'rgb(180,140,90)', 16, { ground: true, hemisphere: true, spread: 1.8, up: 1.4, jitter: 16 });
@@ -16981,6 +17027,7 @@
       const w = sw / V.kx * S.fitScale, h = sh / V.ky * S.fitScale;
       const p = l8LocalToWorld(S, lx + w / 2, ly + h / 2);
       if (p.x + w < -40 || p.x - w > W + 40 || p.y + h < -40 || p.y - h > H + 40) continue;
+      sfxChunkFall(p.x, group.length);
       l8VisualChunks.push({
         c, x: p.x, y: p.y, w, h,
         vx: (Math.random() < .5 ? -1 : 1) * (35 + Math.random() * 75), vy: -15 + Math.random() * 65,
@@ -17096,6 +17143,7 @@
         const half = (Math.abs(Math.cos(c.rot))*c.h + Math.abs(Math.sin(c.rot))*c.w) / 2;
         if (c.vy > 0 && c.y + half >= floor) {
           c.y = floor - half;
+          sfxChunkLand(c.x, Math.round(c.w * c.h / 100));
           if (!c.broken && Math.max(c.w, c.h) > 18) {
             l8VisualChunks.splice(i, 1, ...l8SplitVisualChunk(c));
             continue;
@@ -17373,6 +17421,7 @@
         const x=V.x+(x0+x1)/2/WD_C*V.w;
         const y=V.y+(y0+y1)/2/WD_R*V.h;
         if(x+w<0||x-w>W||y>H)continue;
+        sfxChunkFall(x, group.length);
         l8VisualChunks.push({
           c,x,y,w,h,floor:Math.min(H-4,Math.max(V.floor,y+h/2)),
           vx:(Math.random()-.5)*110,vy:-20+Math.random()*60,
@@ -17460,6 +17509,7 @@
       const x=V.x+(x0+x1)/2/DRONE_C*V.w;
       const y=V.y+(y0+y1)/2/DRONE_R*V.h;
       if(x+w<0||x-w>W||y>H)continue;
+      sfxChunkFall(x, group.length);
       l8VisualChunks.push({c,x,y,w,h,floor:Math.min(H-4,Math.max(ground,y+h/2)),
         vx:(Math.random()-.5)*110,vy:-10+Math.random()*60,
         rot:0,vr:(Math.random()-.5)*2.4,age:0,broken:false,landed:false});
@@ -18710,7 +18760,6 @@
 
   function onDown(e) {
     e.preventDefault();
-    try { unlockAudio(); } catch (_) {}
     if (paused) return;
     const wasLaunched = launched;
     const p = pointerPos(e);
@@ -19071,6 +19120,7 @@
 
   function showTitleScreen() {
     titleActive = true;
+    SFX.title();
     paused = true;
     menuReturnToTitle = false;
     document.body.classList.add('title-active');
@@ -19095,6 +19145,7 @@
 
   function hideTitleScreen() {
     titleActive = false;
+    if (SFX.ambience) SFX.ambience(nightActive());
     document.body.classList.remove('title-active');
     hideTitleSubpanels();
     const el = titleEl();
@@ -19920,6 +19971,7 @@
     if (score < price) return;
     score -= price;
     backpack.push(it.id);
+    SFX.play('tienda');
     if (it.ballPower != null) markSkinOwned(it.id);
     if (it.paddleSkin) markSkinOwned(it.id);
     updateHud();
@@ -19992,6 +20044,7 @@
       hint.classList.add('show');
       hint.innerHTML = '<strong>' + (it.img ? '<img src="' + it.img + '" alt="" style="width:28px;height:28px;object-fit:contain;vertical-align:middle">' : it.icon) + ' ' + it.name + '</strong><span>Skin de paleta activa · estela turquesa</span>';
     }
+    SFX.play('mejora');
     updateHud();
     renderPack();
     clearTimeout(window.__hintHide);
@@ -20094,6 +20147,7 @@
       life: LASER_BOLT_LIFE,
     });
     laserMuzzleFlash[sideIdx % 2] = 1;
+    SFX.play('laser', x);
     if (laserBolts.length > 40) laserBolts.splice(0, laserBolts.length - 40);
   }
 
@@ -20949,7 +21003,7 @@
     playerBombArmed = left > 0 ? left : false;
     setBombButton(!!playerBombArmed);
     bombPulseStart = performance.now();
-    playTone(520, .09, 'triangle', .035);
+    SFX.play('lanzar-bomba', ball.x);
     return true;
   }
 
@@ -21196,6 +21250,7 @@
   });
 
   wireTitleScreen();
+  SFX.load();
 
   (async function init() {
     try {

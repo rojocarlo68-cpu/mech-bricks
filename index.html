@@ -1134,7 +1134,9 @@
       <div id="titleOptions" class="title-panel" aria-hidden="true">
         <div class="title-panel-inner">
           <h2>Opciones</h2>
-          <label class="opt"><input type="checkbox" id="optSoundStub" checked /> Sonido (próximamente)</label>
+          <label class="opt"><input type="checkbox" id="optSoundStub" checked /> Sonido</label>
+          <label class="opt" for="optSoundEffects">Efectos <input type="range" id="optSoundEffects" min="0" max="100" step="5" value="65" style="flex:1;min-width:0;accent-color:#ff6a00" /> <output id="optSoundEffectsValue">65%</output></label>
+          <label class="opt" for="optSoundMusic">Música <input type="range" id="optSoundMusic" min="0" max="100" step="5" value="50" style="flex:1;min-width:0;accent-color:#ff6a00" /> <output id="optSoundMusicValue">50%</output></label>
           <label class="opt"><input type="checkbox" id="optSkipIntroStub" /> Saltar intros (próximamente)</label>
           <p style="opacity:.65;font-size:12px;margin-top:8px">Ajustes definitivos próximamente</p>
           <button type="button" class="title-back" data-title-back>Volver</button>
@@ -1168,7 +1170,8 @@
       <div id="estateTray" aria-label="Catalogo de terreno"></div>
     </div>
   </div>
-  <script src="game.js?v=153"></script>
-  <script src="estate.js?v=2"></script>
+  <script src="audio.js?v=154"></script>
+  <script src="game.js?v=154"></script>
+  <script src="estate.js?v=3"></script>
 </body>
 </html>

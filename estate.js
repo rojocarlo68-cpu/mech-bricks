@@ -202,6 +202,7 @@
       return;
     }
     state.owned = true;
+    window.dispatchEvent(new Event('mecharoid:purchase'));
     state.tiles = {};
     state.placements = [];
     saveState();
