@@ -2322,10 +2322,9 @@
 
   function hpsColor(n) {
     if (n < 2) return '#ffffff';
-    if (n < 5) return '#ffe34d';
-    if (n < 9) return '#ffa21f';
-    if (n < 15) return '#ff4545';
-    return '#ff50e5';
+    if (n < 20) return '#ffe34d';
+    if (n <= 100) return '#ffa21f';
+    return '#ff3b30';
   }
 
   function updateHitRateHud() {
@@ -2352,12 +2351,10 @@
           hpsNew = false;
         }
         pulse = idle < 220;
-        const intensity = Math.min(1, Math.log2(1 + hpsShown) / 5);
-        const sustained = Math.min(1, Math.max(0, hpsStreak - 1) / 24);
-        const target = Math.min(1, 0.4 * intensity + 0.6 * sustained);
-        // La racha mantiene su tamaño hasta que termina.
-        if (target > hpsGrow) hpsGrow += (target - hpsGrow) * (1 - Math.exp(-dt / 180));
-        else hpsGrow += (target - hpsGrow) * (1 - Math.exp(-dt / 1200));
+        // Solo crece por encima de 100 golpes/s; alcanza el máximo a 300.
+        const target = hpsShown > 100 ? Math.min(1, (hpsShown - 100) / 200) : 0;
+        if (target === 0) hpsGrow = 0;
+        else hpsGrow += (target - hpsGrow) * (1 - Math.exp(-dt / 120));
       } else {
         const t = Math.min(1, (idle - 2000) / 600);
         if (t >= 1) resetHitRate();
@@ -2389,8 +2386,11 @@
       hpsDirty = false;
       measureHitRate();
     }
-    let scale = hpsBase + (hpsMax - hpsBase) * hpsGrow * 0.9;
-    if (pulse && n > 0) scale += (hpsMax - hpsBase) * 0.1 * Math.max(0.3, hpsGrow);
+    let scale = hpsBase;
+    if (n > 100) {
+      scale += (hpsMax - hpsBase) * hpsGrow * 0.9;
+      if (pulse) scale += (hpsMax - hpsBase) * 0.1 * hpsGrow;
+    }
     scale = Math.min(hpsMax, scale);
     const safe = Math.floor(scale * 1000) / 1000;
     if (safe !== hpsLastScale) {
@@ -20752,6 +20752,20 @@
       openPause();
       setPauseBtn(true);
     }
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'p' && e.key !== 'P' && e.key !== 'Escape' && e.key !== 'Esc') return;
+    if (e.repeat || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) ||
+        (t.closest && t.closest('[contenteditable]:not([contenteditable="false"]), [role="textbox"]')))) return;
+    if (titleActive || document.body.classList.contains('title-active')) return;
+    if (document.querySelector('#titleScreen.show, #shopOverlay.show, #packOverlay.show, #estateOverlay.show, #introOverlay.show, #softFail.show')) return;
+    if (gameOver || softFailVisible || (loading && !loading.classList.contains('hide'))) return;
+    if (outro === 'slowmo' || l6Transit) return;
+    if (paused && !pauseOverlay.classList.contains('show')) return;
+    e.preventDefault();
+    btnPause.click();
   });
   document.getElementById('btnResume').addEventListener('click', (e) => {
     e.stopPropagation(); closeAllMenus(); setPauseBtn(false); setShopBtn(false);
