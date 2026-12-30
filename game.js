@@ -236,7 +236,11 @@
       name: 'Nivel 8', mech: 'mech-level8-hand-l.png', queen: 'mech-level8-queen.png', queenUnder: 'mech-level8-queen-under.png', handL: 'mech-level8-hand-l.png', handR: 'mech-level8-hand-r.png', bg: 'bg-level8.jpg', queenBoss: true, irregularBricks: true, mechScale: 0.58, paddleScale: 0.8259, groundFrac: 0.82, dodge: true, ballSpeed: 1.0924, brickDamageMult: 1.3 },
     // Nivel 9 — Mactronic Warden: mech de SPRITESHEET (4 frames) sobre rejilla canónica con daño persistente.
     // Anclas (ex,ey) = visor del mech en cada frame (fracción de la imagen) para registrar los frames entre sí.
-    { id: 9, name: 'Nivel 9', mech: 'mech-level9-warden-1-front.webp?v=1', warden: true, bg: 'bg-level9.jpg?v=1',
+    { id: 9, wardenHD: true, nightEnabled: true, electrical: true,
+      nightBg: 'bg-level9-night.webp?v=150', nightBgReveal: .38,
+      nightSceneryLight: { bounds: [0,0,1,1], glows: [[.34,.115,.13,'150,185,255',.24],[.70,.40,.18,'110,150,255',.10]] },
+      wardenLamps: [{"color": "255,90,30", "pos": [[0.385, 0.096], [0.545, 0.096], [0.598, 0.108], [0.565, 0.137]], "size": 0.035}, {"color": "255,90,30", "pos": [[0.47, 0.095], [0.608, 0.106], null, [0.592, 0.139]], "size": 0.035}],
+      name: 'Nivel 9', mech: 'mech-level9-warden-1-front.webp?v=1', warden: true, bg: 'bg-level9.jpg?v=1',
       wardenFrames: [
         { src: 'mech-level9-warden-1-front.webp?v=1', ex: 0.42, ey: 0.0399 },
         { src: 'mech-level9-warden-2-front.webp?v=1', ex: 0.5444, ey: 0.0949 },
@@ -8230,6 +8234,7 @@
     if (wdFrameCache[lid]) { wdFrameData = wdFrameCache[lid]; return; }
     const defs = level().wardenFrames || [];
     const imgs = await Promise.all(defs.map((d) => loadImg(d.src)));
+    wdHDImages[lid] = imgs;
     const packed = imgs.map((img, i) => {
       const w = img.naturalWidth, h = img.naturalHeight;
       const off = document.createElement('canvas');
@@ -8452,6 +8457,7 @@
   /** ≤50% restante → todo cae (limitado: máx ~420 piezas físicas, el resto se esfuma). */
   function wardenCollapse() {
     if (wd.collapsed) return;
+    if (level().wardenHD) wdHDSync();
     wd.collapsed = true;
     const stand = [];
     for (const b of bricks) if (b.alive && !b.falling && !b.settled) stand.push(b);
@@ -8473,6 +8479,7 @@
     }
     grid.fill(-1);
     for (const cv of wd.layers) cv.getContext('2d').clearRect(0, 0, cv.width, cv.height);
+    if (level().wardenHD) wdHDSync(true);
     window.__hudBrickDirty = true;
     if (wd.visible) {
       const cx = wd.cx, by = wd.baseY;
@@ -10325,11 +10332,12 @@
     const sway = Math.sin(bgT * 0.35) * Math.min(12, (dw - W) * 0.08) + par;
     const dx = -(dw - W) / 2 + sway;
     const dy = -(dh - H) * 0.15;
+    if (nightActive()) nightBgRect = { dx, dy, dw, dh };
     ctx.drawImage(bgImg, dx, dy, dw, dh);
     // calina de calor en el horizonte
     const g = ctx.createLinearGradient(0, hy - H * 0.05, 0, hy + H * 0.06);
     g.addColorStop(0, 'rgba(255,238,210,0)');
-    g.addColorStop(0.5, 'rgba(255,238,210,0.20)');
+    g.addColorStop(0.5, nightActive() ? 'rgba(100,135,210,0.10)' : 'rgba(255,238,210,0.20)');
     g.addColorStop(1, 'rgba(255,238,210,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, hy - H * 0.05, W, H * 0.11);
@@ -10351,6 +10359,21 @@
         if (fade <= 0.001) continue;
         const aDark = (0.05 + 0.10 * d) * fade;
         const aLite = (0.04 + 0.08 * d) * fade;
+        if (nightActive()) {
+          ctx.save();
+          ctx.globalAlpha = .45;
+          ctx.fillStyle = (k & 1) ? 'rgba(3,8,25,' + aDark + ')' : 'rgba(110,145,220,' + aLite + ')';
+          const band = ctx.createLinearGradient(0, y, 0, y + th);
+          const col = (k & 1) ? '3,8,25' : '110,145,220';
+          const ba = (k & 1) ? aDark : aLite;
+          band.addColorStop(0, 'rgba(' + col + ',0)');
+          band.addColorStop(.5, 'rgba(' + col + ',' + ba + ')');
+          band.addColorStop(1, 'rgba(' + col + ',0)');
+          ctx.fillStyle = band;
+          ctx.fillRect(0, y, W, th);
+          ctx.restore();
+          continue;
+        }
         ctx.fillStyle = (k & 1) ? `rgba(120,70,30,${aDark})` : `rgba(255,225,170,${aLite})`;
         ctx.fillRect(0, y, W, th);
       }
@@ -10376,7 +10399,8 @@
   }
 
   function wardenDrawLayer(f, alpha, haze) {
-    const cv = wd.layers[f];
+    const visual = level().wardenHD ? wdHDSync() : null;
+    const cv = visual ? visual.layers[f] : wd.layers[f];
     if (!cv || alpha <= 0) return;
     ctx.globalAlpha = alpha;
     const x = originX, y = originY, w = wd.mechW, h = wd.mechH;
@@ -10417,8 +10441,9 @@
     if (!wd || !wd.visible || wd.collapsed) return;
     ctx.save();
     ctx.imageSmoothingEnabled = true;
-    const haze = Math.max(0, 1 - wd.s / 0.5);
-    const a = wd.alpha;
+    // Keep the full-image robot opaque even at a distance.
+    const haze = level().wardenHD ? 0 : Math.max(0, 1 - wd.s / 0.5);
+    const a = level().wardenHD && wd.alpha > 0 ? 1 : wd.alpha;
     if (wd.blend) {
       const t = wdSmooth(wd.blend.t);
       wardenDrawLayer(wd.blend.from, a, haze);
@@ -13898,6 +13923,10 @@
       updateBg(dt * 0.3);
       return;
     }
+    if (level().warden && level().wardenHD && wd) {
+      wdHDSync();
+      l8UpdateVisualChunks(dt);
+    }
     if (level().queenBoss) {
       if (!l8Finale) {
         for (const S of structures) if (S) l8VisualSync(S);
@@ -16165,6 +16194,11 @@
   }
 
   function drawLooseBricks() {
+    if (level().warden && level().wardenHD) {
+      if (!isL10Drones()) { l8DrawVisualChunks(); return; }
+      if (typeof wdDrawDroneDebris === 'function' && wdDrawDroneDebris()) return;
+      l8DrawVisualChunks();
+    }
     if (level().queenBoss) {
       const S = l8CurrentStructure();
       if (S && l8VisualSync(S)) return;
@@ -16819,7 +16853,7 @@
         w: c.w*(d-a), h: c.h*(e-b),
         vx: c.vx*.35 + (i-1)*55, vy: -70-Math.random()*65,
         rot: c.rot, vr: (i-1)*3 + (Math.random()-.5),
-        age: 0, broken: true, landed: false
+        floor: c.floor, age: 0, broken: true, landed: false
       });
     }
     return parts;
@@ -16827,9 +16861,10 @@
 
   function l8UpdateVisualChunks(dt) {
     if (!l8VisualChunks.length) return;
-    const floor = Math.min(H - 4, l8RooftopGroundY > 0 ? l8RooftopGroundY : H * .88);
+    const defaultFloor = Math.min(H - 4, l8RooftopGroundY > 0 ? l8RooftopGroundY : H * .88);
     for (let i = l8VisualChunks.length - 1; i >= 0; i--) {
       const c = l8VisualChunks[i];
+      const floor = c.floor != null ? c.floor : defaultFloor;
       c.age += dt;
       if (!c.landed) {
         c.vy += 1000 * dt;
@@ -16853,7 +16888,7 @@
   }
 
   function l8DrawVisualChunks() {
-    if (!level().queenBoss) return;
+    if (!level().queenBoss && !(level().warden && level().wardenHD)) return;
     ctx.save();
     ctx.globalAlpha = 1;
     if (ctx.globalCompositeOperation !== 'destination-out') ctx.globalCompositeOperation = 'source-over';
@@ -17019,6 +17054,178 @@
     ctx.restore();
   }
 
+
+  // Full-image Warden and Boiler layers, using the existing canonical depth mapping.
+  const wdHDImages = {};
+  let wdHDOwner = null;
+
+  function wdMapCoord(v, anchor, canon) {
+    return v <= anchor
+      ? (v / Math.max(1e-6, anchor)) * canon
+      : canon + ((v - anchor) / Math.max(1e-6, 1 - anchor)) * (1 - canon);
+  }
+
+  function wdHDSync(collapse) {
+    if (!level().warden || !level().wardenHD || !wd) return null;
+    if (wdHDOwner !== wd) {
+      wdHDOwner = wd;
+      l8VisualChunks = [];
+    }
+    if (isL10Drones()) return wd.hd || null;
+    let V = wd.hd;
+    if (!V) {
+      const imgs = wdHDImages[level().id];
+      if (!imgs || !wd.layers) return null;
+      const cex = (level().wardenAnchor && level().wardenAnchor.ex) || WD_CEX;
+      const cey = (level().wardenAnchor && level().wardenAnchor.ey) || WD_CEY;
+      const layers = imgs.map((img, f) => {
+        const src = l8Opaque(img);
+        const c = document.createElement('canvas');
+        c.width = wd.layers[f].width; c.height = wd.layers[f].height;
+        const g = c.getContext('2d');
+        g.imageSmoothingEnabled = true;
+        g.imageSmoothingQuality = 'high';
+        const d = level().wardenFrames[f];
+        const sx = [0, d.ex * src.width, src.width], sy = [0, d.ey * src.height, src.height];
+        const dx = [0, cex * c.width, c.width], dy = [0, cey * c.height, c.height];
+        for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) {
+          if (sx[i+1] > sx[i] && sy[j+1] > sy[j] && dx[i+1] > dx[i] && dy[j+1] > dy[j])
+            g.drawImage(src, sx[i], sy[j], sx[i+1]-sx[i], sy[j+1]-sy[j], dx[i], dy[j], dx[i+1]-dx[i], dy[j+1]-dy[j]);
+        }
+        hdMakeOpaque(c);
+        return c;
+      });
+      V = wd.hd = { layers, bricks, state: new Uint8Array(bricks.length), x: originX, y: originY, w: wd.mechW, h: wd.mechH, floor: wd.baseY };
+      for (let i = 0; i < bricks.length; i++) {
+        const b = bricks[i];
+        const on = b.alive && !b.falling && !b.settled;
+        V.state[i] = on ? 1 : 0;
+        if (!on) wdHDErase(V, b);
+      }
+      return V;
+    }
+    if (originX > -9999 && !wd.collapsed) {
+      V.x = originX; V.y = originY; V.w = wd.mechW; V.h = wd.mechH; V.floor = wd.baseY;
+    }
+    if (V.bricks !== bricks) return V;
+    let changed = null;
+    for (let i = 0; i < bricks.length; i++) {
+      const b = bricks[i];
+      const on = b.alive && !b.falling && !b.settled ? 1 : 0;
+      if (V.state[i] && !on) (changed || (changed = [])).push(b);
+      else if (!V.state[i] && on) {
+        // Restored damage is normally applied before the first visual frame.
+        V.state[i] = 1;
+      }
+    }
+    if (!changed) return V;
+
+    const f = Math.min(V.layers.length - 1, wd.active || 0);
+    if (wd.visible || collapse) {
+      const tile = collapse || changed.length > 200 ? 13 : 5;
+      const groups = new Map();
+      for (const b of changed) {
+        if (!wd.vis[f][b.key]) continue;
+        const key = Math.floor(b.ix / tile) + ':' + Math.floor(b.iy / tile);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(b);
+      }
+      let arr = Array.from(groups.values());
+      const max = collapse ? 24 : 6;
+      if (arr.length > max) arr = arr.sort((a,b) => b.length-a.length).slice(0,max);
+      const lp = WD_LP;
+      for (const group of arr) {
+        let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+        for (const b of group) {
+          x0=Math.min(x0,b.ix);y0=Math.min(y0,b.iy);
+          x1=Math.max(x1,b.ix+1);y1=Math.max(y1,b.iy+1);
+        }
+        const c=document.createElement('canvas');
+        c.width=(x1-x0)*lp;c.height=(y1-y0)*lp;
+        const g=c.getContext('2d');
+        g.beginPath();
+        for(const b of group)g.rect((b.ix-x0)*lp,(b.iy-y0)*lp,lp,lp);
+        g.clip();
+        g.drawImage(V.layers[f],x0*lp,y0*lp,c.width,c.height,0,0,c.width,c.height);
+        const w=c.width/V.layers[f].width*V.w, h=c.height/V.layers[f].height*V.h;
+        const x=V.x+(x0+x1)/2/WD_C*V.w;
+        const y=V.y+(y0+y1)/2/WD_R*V.h;
+        if(x+w<0||x-w>W||y>H)continue;
+        l8VisualChunks.push({
+          c,x,y,w,h,floor:Math.min(H-4,Math.max(V.floor,y+h/2)),
+          vx:(Math.random()-.5)*110,vy:-20+Math.random()*60,
+          rot:0,vr:(Math.random()-.5)*2.4,age:0,broken:false,landed:false
+        });
+      }
+      while(l8VisualChunks.length>48)l8VisualChunks.shift();
+    }
+    const index = changed.length > 0 ? new Map() : null;
+    for(let i=0;i<bricks.length;i++) if(V.state[i]) {
+      const b=bricks[i];
+      if(!(b.alive&&!b.falling&&!b.settled)){V.state[i]=0;wdHDErase(V,b);}
+    }
+    return V;
+  }
+
+  function wdHDErase(V,b) {
+    for(const c of V.layers)c.getContext('2d').clearRect(b.ix*WD_LP,b.iy*WD_LP,WD_LP,WD_LP);
+  }
+
+  function wdLampPoints() {
+    if(!level().warden || !level().wardenHD || !wd) return [];
+    const out=[];
+    if(isL10Drones()) return typeof l10DroneLampPoints==='function' ? l10DroneLampPoints() : out;
+    if(!wd.visible||wd.collapsed)return out;
+    const defs=level().wardenLamps||[];
+    if(!wd.lampOff)wd.lampOff=[];
+    const f=wd.active||0;
+    const V=wd.hd;
+    defs.forEach((d,i)=>{
+      const p=d.pos[f];
+      if(!p)return;
+      const fd=level().wardenFrames[f];
+      const cex=(level().wardenAnchor&&level().wardenAnchor.ex)||WD_CEX;
+      const cey=(level().wardenAnchor&&level().wardenAnchor.ey)||WD_CEY;
+      const u=wdMapCoord(p[0],fd.ex,cex),v=wdMapCoord(p[1],fd.ey,cey);
+      if(!wd.lampBindings)wd.lampBindings={};
+      const key=i+':'+f;
+      if(!(key in wd.lampBindings)){
+        let best=null,bd=Infinity;
+        const ix=Math.floor(u*WD_C),iy=Math.floor(v*WD_R);
+        for(let y=iy-2;y<=iy+2;y++)for(let x=ix-2;x<=ix+2;x++){
+          if(x<0||y<0||x>=WD_C||y>=WD_R)continue;
+          const k=y*WD_C+x,id=wd.idByKey?wd.idByKey[k]:-1;
+          if(id>=0&&wd.vis[f][k]){
+            const dist=(x+.5-u*WD_C)**2+(y+.5-v*WD_R)**2;
+            if(dist<bd){bd=dist;best=bricks[id];}
+          }
+        }
+        wd.lampBindings[key]=best;
+      }
+      const b=wd.lampBindings[key];
+      if(b && (!b.alive||b.falling||b.settled))wd.lampOff[i]=true;
+      out.push({x:originX+u*wd.mechW,y:originY+v*wd.mechH,
+        r:Math.max(3,wd.mechW*(d.size||.026)),color:d.color,dark:!!wd.lampOff[i]});
+    });
+    return out;
+  }
+
+  function wdNightLampLights(dc) {
+    for(const l of wdLampPoints())if(!l.dark)nightPunch(dc,l.x,l.y,l.r*2.8,.48);
+  }
+
+  function wdNightLampOverlay() {
+    ctx.save();
+    for(const l of wdLampPoints()){
+      if(l.dark)continue;
+      ctx.globalCompositeOperation='lighter';
+      ctx.globalAlpha=.5;
+      const r=l.r*1.8;
+      ctx.drawImage(l8LampSprite(l.color),l.x-r,l.y-r,r*2,r*2);
+    }
+    ctx.restore();
+  }
+
   function drawOneBrickLayer(layerCanvas) {
     if (!layerCanvas) return;
     const flying = structureUsesRotation();
@@ -17073,7 +17280,7 @@
       if (isL10Drones()) drawL10Drones();
       else if (wd && wd.visible && !wd.collapsed && wd.layers) {
         ctx.save();
-        const alpha = wd.alpha;
+        const alpha = level().wardenHD && wd.alpha > 0 ? 1 : wd.alpha;
         if (wd.blend) {
           const t = wdSmooth(wd.blend.t);
           wardenDrawLayer(wd.blend.from, alpha, 0);
@@ -17847,6 +18054,7 @@
     nightRevealMaskedBackground(dc, pad, dw, dh);
     nightMultiLights(dc);
     if (level().queenBoss) l8NightLampLights(dc);
+    if (level().warden && level().wardenHD) wdNightLampLights(dc);
 
     if (nightVisorOn()) {
       if (level().nightEye.softLamp) nightSoftLampLight(dc);
@@ -17985,6 +18193,7 @@
     }
     nightMultiOverlay();
     if (level().queenBoss) l8NightLampOverlay();
+    if (level().warden && level().wardenHD) wdNightLampOverlay();
   }
 
   function draw() {

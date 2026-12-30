@@ -127,7 +127,7 @@ const HOOK = String.raw`window.OP={
        else if(level().warden && wd && wd.layers){
          if(typeof isL10Drones==='function' && isL10Drones())drawL10Drones();
          else {
-           const cv=wd.layers[wd.cur];
+           const cv=(wd.hd&&wd.hd.layers[wd.cur])||wd.layers[wd.cur];
            if(cv)m.drawImage(cv,originX,originY,wd.mechW,wd.mechH);
          }
        }
