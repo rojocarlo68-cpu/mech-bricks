@@ -770,7 +770,173 @@
       background: rgba(0,0,0,.5); padding: 4px 10px; border-radius: 6px;
       max-width: 90%; text-align: center;
     }
-  </style>
+
+    /* Tienda: catálogo paginado */
+    #shopOverlay[hidden], #shopOverlay [hidden] { display: none !important; }
+    #shopOverlay {
+      position: fixed; inset: 0; z-index: 40; padding: 24px;
+      background: radial-gradient(ellipse at top, rgba(19,39,57,.94), rgba(4,8,14,.96));
+      overflow: hidden; touch-action: manipulation;
+    }
+    #shopOverlay .shop-panel {
+      width: min(1200px,100%); height: min(800px,100%); max-height: 100%;
+      padding: 16px; overflow: hidden; display: flex; flex-direction: column; gap: 14px;
+      border: 2px solid #526477; border-radius: 14px;
+      background: linear-gradient(145deg,#182431,#0b111b 45%,#121b28);
+      box-shadow: inset 0 0 0 3px #070b12, inset 0 0 30px rgba(0,0,0,.6), 0 20px 60px #000a;
+      color: #e8edf3; line-height: 1.25;
+    }
+    #shopOverlay .shop-header { display: flex; align-items: center; gap: 14px; flex: none; min-height: 48px; padding-bottom: 10px; border-bottom: 1px solid #34495d; }
+    #shopOverlay .shop-header h2 { margin: 0 auto 0 0; color: #f2c75c; text-shadow: none; font-size: 27px; }
+    #shopSlots { color: #a8bacb; font-size: 14px; white-space: nowrap; }
+    #shopOverlay .shop-money {
+      margin: 0; color: #ffdc78; background: #111923; border: 1px solid #b99848;
+      box-shadow: none; text-shadow: none; border-radius: 8px; padding: 9px 14px;
+      font-size: 18px; white-space: nowrap;
+    }
+    #shopOverlay button, #shopOverlay select {
+      font-family: inherit; cursor: pointer; touch-action: manipulation;
+      border: 1px solid #394c60; border-radius: 7px;
+      background: linear-gradient(180deg,#202e3e,#121b27); color: #dce5ee;
+      min-height: 44px; box-shadow: none; text-shadow: none;
+    }
+    #shopOverlay button:focus-visible, #shopOverlay select:focus-visible { outline: 2px solid #5ce5ff; outline-offset: -2px; }
+    #shopOverlay button:active { transform: none; }
+    #shopOverlay button:disabled { cursor: default; opacity: .6; }
+    #shopOverlay #btnShopBack { color: #e8edf3; padding: 6px 16px; }
+    #shopOverlay .shop-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 210px minmax(0,1fr) 320px; gap: 14px; position: relative; }
+    #shopCategories { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid #303f50; border-radius: 9px; background: #0d1520; overflow: auto; touch-action: pan-y; }
+    #shopOverlay #shopCategories button { display: flex; align-items: center; gap: 9px; text-align: left; padding: 10px; font-size: 14px; line-height: 1.2; min-height: 52px; flex: none; }
+    #shopOverlay #shopCategories button.group-start { margin-top: 12px; }
+    .shop-cat-icon { font-size: 19px; flex: none; }
+    .shop-cat-label { flex: 1; }
+    .shop-cat-count { font-size: 12px; color: #a5b4c3; }
+    #shopOverlay #shopCategories button.selected { border-color: #e4bd55; color: #ffe18a; background: linear-gradient(100deg,#4d4026,#282619); }
+    #shopOverlay .shop-catalog { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; padding: 12px; border: 1px solid #303f50; border-radius: 9px; background: #0c1420; }
+    #shopCatalogTitle { color: #e9eef4; font-size: 20px; text-transform: uppercase; letter-spacing: .05em; }
+    #shopOverlay .shop-toolbar { display: flex; align-items: center; gap: 8px; flex: none; }
+    #shopFilters { display: flex; gap: 5px; flex: 1; min-width: 0; }
+    #shopOverlay #shopFilters button { padding: 5px 9px; font-size: 13px; flex: 1; white-space: nowrap; }
+    #shopOverlay #shopFilters button.selected { border-color: #52d9ef; color: #83ebfa; background: #153847; }
+    #shopOverlay select { padding: 5px 8px; font-size: 13px; max-width: 100%; }
+    #shopOverlay #shopFilter { display: none; }
+    #shopList { flex: 1; min-height: 0; position: relative; }
+    #shopOverlay .shop-grid { height: 100%; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; touch-action: pan-y; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); align-content: start; gap: 10px; padding: 3px; scrollbar-width: thin; scrollbar-color: #40566b transparent; }
+    #shopOverlay .shop-card { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 7px; padding: 10px 6px; min-width: 0; min-height: 166px; text-align: center; line-height: 1.2; }
+    #shopOverlay .shop-card.selected { border-color: #55dff5; box-shadow: 0 0 0 1px #55dff5, 0 0 12px #36cce755; background: linear-gradient(180deg,#193b4c,#101e2d); }
+    #shopOverlay .shop-icon { display: flex; align-items: center; justify-content: center; width: 100%; height: 76px; font-size: 43px; border-radius: 5px; background: radial-gradient(circle,rgba(69,112,143,.32),transparent 72%); flex: none; }
+    #shopOverlay .shop-icon img { display: block; width: 100%; height: 100%; object-fit: contain; }
+    #shopOverlay .shop-icon img.shop-round { width: 90%; object-fit: contain; }
+    #shopOverlay .shop-card-name { font-size: 14px; font-weight: 650; color: #f0f3f7; overflow-wrap: anywhere; }
+    #shopOverlay .shop-card-status { font-size: 12px; color: #8fcddd; }
+    #shopOverlay .shop-card-price { font-size: 15px; font-weight: 750; color: #ffda76; margin-top: auto; }
+    #shopOverlay .shop-card.locked .shop-icon { opacity: .55; }
+    #shopOverlay .shop-empty { grid-column: 1 / -1; padding: 30px 10px; text-align: center; color: #b0bdca; }
+    #shopPager { display: flex; justify-content: center; align-items: center; gap: 16px; flex: none; }
+    #shopOverlay #shopPager button { min-width: 48px; font-size: 22px; }
+    #shopDetail { display: flex; flex-direction: column; gap: 14px; min-height: 0; min-width: 0; padding: 14px; border: 1px solid #43566a; border-radius: 9px; background: linear-gradient(160deg,#172332,#0c131e); }
+    #shopOverlay #shopToggle { display: none; }
+    #shopOverlay .shop-preview { flex: 1; min-height: 160px; position: relative; overflow: hidden; border: 1px solid #304455; border-radius: 7px; background: radial-gradient(ellipse at 50% 55%,#23465c 0%,#122638 45%,#0b121d 100%); display: flex; align-items: center; justify-content: center; }
+    #shopOverlay #shopPreviewCanvas { width: 100%; height: 100%; position: absolute; inset: 0; }
+    #shopPreviewIcon { width: 65%; height: 75%; display: flex; align-items: center; justify-content: center; }
+    #shopOverlay #shopPreviewIcon .shop-icon { height: 100%; font-size: 96px; background: none; }
+    #shopOverlay .shop-detail-info { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    #shopDetailKind { color: #70ddec; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+    #shopDetailName { font-size: 24px; color: #f5f5f2; overflow-wrap: anywhere; }
+    #shopDetailDesc { color: #c1ccd7; font-size: 15px; }
+    #shopOverlay .shop-detail-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: #9fb3c4; }
+    #shopMessage { color: #8fe5bd; }
+    #shopMessage:empty { display: none; }
+    #shopOverlay .shop-detail-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: none; }
+    #shopDetailPrice { color: #ffda76; font-size: 22px; font-weight: 750; margin-right: auto; white-space: nowrap; }
+    #shopOverlay #shopBuy { flex: 1; background: linear-gradient(180deg,#f5cc5e,#d6a52e); color: #17150e; border-color: #ffe28d; font-size: 16px; font-weight: 800; padding: 8px 12px; min-height: 48px; }
+    #shopOverlay #shopBuy:disabled { background: #2b3540; color: #c4ced8; border-color: #465363; opacity: 1; }
+    #shopOverlay #shopEquip { flex: 1; background: #174657; border-color: #55dff5; color: #c9f7ff; padding: 8px 12px; min-height: 48px; font-weight: 700; }
+
+    @media (min-width: 761px) and (max-width: 1050px) {
+      #shopOverlay .shop-body { grid-template-columns: 155px minmax(0,1fr) 245px; gap: 8px; }
+      #shopOverlay .shop-toolbar { flex-wrap: wrap; }
+    }
+    @media (max-width: 760px) {
+      #shopOverlay {
+        padding: max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));
+      }
+      #shopOverlay .shop-panel { height: 100%; padding: 8px; gap: 8px; border-radius: 10px; }
+      #shopOverlay .shop-header { gap: 8px; min-height: 44px; padding-bottom: 7px; }
+      #shopOverlay .shop-header h2 { font-size: 20px; }
+      #shopSlots { font-size: 11px; }
+      #shopOverlay .shop-money { font-size: 15px; padding: 7px 9px; }
+      #shopOverlay #btnShopBack { padding: 5px 10px; font-size: 13px; }
+      #shopOverlay .shop-body { display: flex; flex-direction: column; gap: 8px; }
+      #shopCategories { flex: none; flex-direction: row; gap: 6px; padding: 0 0 3px; border: 0; background: none; overflow-x: auto; overflow-y: hidden; touch-action: pan-x; scrollbar-width: thin; }
+      #shopOverlay #shopCategories button { min-height: 44px; padding: 5px 11px; gap: 6px; white-space: nowrap; font-size: 13px; border-radius: 7px; }
+      #shopOverlay #shopCategories button.group-start { margin-top: 0; border-left: 2px solid #8c7950; }
+      .shop-cat-count, .shop-cat-icon { display: none; }
+      #shopOverlay #shopCategories button { flex: 1 1 0; min-width: 62px; padding: 4px 3px; white-space: normal; text-align: center; justify-content: center; font-size: 12px; gap: 3px; }
+      #shopOverlay .shop-catalog { flex: 1; padding: 7px; gap: 7px; }
+      #shopCatalogTitle, #shopOverlay #shopFilters { display: none; }
+      #shopOverlay #shopFilter { display: block; }
+      #shopOverlay .shop-toolbar > select { flex: 1; width: 50%; min-width: 0; font-size: 14px; }
+      #shopOverlay .shop-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+      #shopOverlay .shop-card { display: grid; grid-template-columns: 48px minmax(0,1fr); grid-template-rows: auto auto auto; align-content: center; column-gap: 6px; row-gap: 3px; min-height: 94px; padding: 7px; text-align: left; }
+      #shopOverlay .shop-card .shop-icon { grid-row: 1 / 4; height: 60px; font-size: 32px; }
+      #shopOverlay .shop-card-name { font-size: 13px; }
+      #shopOverlay .shop-card-status { font-size: 11px; }
+      #shopOverlay .shop-card-price { font-size: 13px; }
+
+      #shopDetail {
+        position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
+        display: grid; grid-template-columns: 130px minmax(0,1fr);
+        grid-template-rows: 1fr auto; grid-template-areas: "preview info" "preview actions";
+        gap: 6px 10px; padding: 8px; height: 176px;
+        transition: height .25s ease; overflow: hidden;
+        background: linear-gradient(160deg,#1b2a39,#0c131e);
+        box-shadow: 0 -8px 24px #0008;
+      }
+      #shopOverlay .shop-catalog { margin-bottom: 184px; }
+      #shopOverlay #shopToggle {
+        display: block; position: absolute; right: 3px; top: 0; z-index: 3;
+        width: 44px; height: 44px; min-height: 44px; padding: 0;
+        font-size: 0; background: transparent; border: 0; color: #8deafa;
+        touch-action: none;
+      }
+      #shopOverlay #shopToggle::before { content: "⌃"; font-size: 25px; }
+      #shopDetail.expanded #shopToggle::before { content: "⌄"; }
+      #shopOverlay .shop-preview { grid-area: preview; min-height: 0; }
+      #shopOverlay #shopPreviewIcon .shop-icon { font-size: 64px; }
+      #shopOverlay .shop-detail-info { grid-area: info; gap: 3px; justify-content: center; padding-right: 30px; align-self: center; padding-top: 2px; }
+      #shopDetailName { font-size: 18px; }
+      #shopDetailDesc { font-size: 12px; }
+      #shopDetailKind { display: none; }
+      #shopOverlay .shop-detail-meta { font-size: 11px; gap: 2px 6px; }
+      #shopOverlay .shop-detail-actions { grid-area: actions; flex-wrap: nowrap; gap: 5px; }
+      #shopDetailPrice { font-size: 17px; }
+      #shopOverlay #shopBuy, #shopOverlay #shopEquip { min-height: 44px; font-size: 13px; padding: 5px 7px; }
+      #shopDetail.expanded {
+        height: calc(100% - 55px);
+        grid-template-columns: minmax(0,1fr);
+        grid-template-rows: 44px minmax(0,1fr) auto auto;
+        grid-template-areas: "toggle" "preview" "info" "actions";
+        gap: 10px;
+      }
+      #shopOverlay #shopDetail.expanded #shopToggle {
+        position: static; grid-area: toggle; width: 100%;
+      }
+      #shopDetail.expanded .shop-detail-info { padding: 0; gap: 5px; }
+      #shopDetail.expanded #shopDetailKind { display: block; }
+      #shopDetail.expanded #shopDetailName { font-size: 23px; }
+      #shopDetail.expanded #shopDetailDesc { font-size: 15px; }
+      #shopOverlay #shopDetail.expanded #shopPreviewIcon .shop-icon { font-size: 100px; }
+    }
+    @media (max-width: 350px) {
+      #shopSlots { display: none; }
+      #shopDetail { grid-template-columns: 90px minmax(0,1fr); }
+      #shopOverlay .shop-detail-actions { flex-wrap: wrap; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #shopDetail { transition: none; }
+    }
+    </style>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet" />
@@ -859,12 +1025,60 @@
       </div>
 
       <div id="shopOverlay" class="overlay" aria-hidden="true">
-        <div class="panel">
-          <h2>Tienda</h2>
-          <p class="shop-money" id="shopMoney">$0</p>
-          <p class="sub">Se guarda en la mochila (máx. 5)</p>
-          <div id="shopList"></div>
-          <div class="back-row"><button type="button" class="nav-secondary" id="btnShopBack">Volver</button></div>
+        <div class="panel shop-panel" role="dialog" aria-modal="true" aria-label="Tienda">
+          <header class="shop-header">
+            <h2>Tienda</h2>
+            <span id="shopSlots">Mochila 0 / 5</span>
+            <p class="shop-money" id="shopMoney" aria-label="Dinero">$0</p>
+            <button type="button" class="nav-secondary" id="btnShopBack">Volver</button>
+          </header>
+          <div class="shop-body">
+            <nav id="shopCategories" aria-label="Categorías"></nav>
+            <section class="shop-catalog" aria-label="Catálogo">
+              <h3 id="shopCatalogTitle">Catálogo</h3>
+              <div class="shop-toolbar">
+                <div id="shopFilters" aria-label="Filtrar artículos">
+                  <button type="button" data-shop-filter="all">Todos</button>
+                  <button type="button" data-shop-filter="available">Disponibles</button>
+                  <button type="button" data-shop-filter="owned">Adquiridos</button>
+                </div>
+                <select id="shopFilter" aria-label="Filtrar artículos">
+                  <option value="all">Todos</option>
+                  <option value="available">Disponibles</option>
+                  <option value="owned">Adquiridos</option>
+                </select>
+                <select id="shopSort" aria-label="Ordenar por precio">
+                  <option value="default">Orden original</option>
+                  <option value="asc">Menor precio</option>
+                  <option value="desc">Mayor precio</option>
+                </select>
+              </div>
+              <div id="shopList"></div>
+              <div id="shopPager" hidden>
+                <button type="button" id="shopPrev" aria-label="Página anterior">‹</button>
+                <span id="shopPageLabel">1 / 1</span>
+                <button type="button" id="shopNext" aria-label="Página siguiente">›</button>
+              </div>
+            </section>
+            <aside id="shopDetail" aria-label="Artículo seleccionado">
+              <button type="button" id="shopToggle" aria-expanded="false">⌃ Ampliar vista previa</button>
+              <div class="shop-preview">
+                <canvas id="shopPreviewCanvas" aria-label="Vista previa del artículo"></canvas>
+                <div id="shopPreviewIcon" hidden></div>
+              </div>
+              <div class="shop-detail-info">
+                <span id="shopDetailKind"></span>
+                <h3 id="shopDetailName"></h3>
+                <p id="shopDetailDesc"></p>
+                <div class="shop-detail-meta"><span id="shopDetailStatus"></span><span id="shopMessage" role="status"></span></div>
+              </div>
+              <div class="shop-detail-actions">
+                <span id="shopDetailPrice"></span>
+                <button type="button" id="shopEquip" hidden>Equipar</button>
+                <button type="button" id="shopBuy">Comprar</button>
+              </div>
+            </aside>
+          </div>
         </div>
       </div>
 
@@ -948,7 +1162,7 @@
       <div id="estateTray" aria-label="Catalogo de terreno"></div>
     </div>
   </div>
-  <script src="game.js?v=131"></script>
+  <script src="game.js?v=132"></script>
   <script src="estate.js?v=2"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 /* Mecharoid — ladrillos con soporte + gravedad realista, bombas, polvo */
 (() => {
   const canvas = document.getElementById('c');
-  const ctx = canvas.getContext('2d');
+  let ctx = canvas.getContext('2d');
   const stage = document.getElementById('stage');
   const loading = document.getElementById('loading');
   const hint = document.getElementById('hint');
@@ -14649,6 +14649,9 @@
   const btnPause = document.getElementById('btnPause');
 
   function setOverlay(el, on) {
+    if (el && el.id === 'shopOverlay' && !on) {
+      try { shopSaveScroll(); shopRemember(); stopShopPreview(); } catch (_) {}
+    }
     el.classList.toggle('show', on);
     el.setAttribute('aria-hidden', on ? 'false' : 'true');
   }
@@ -14694,8 +14697,19 @@
     paused = true;
     setOverlay(pauseOverlay, false);
     setOverlay(packOverlay, false);
+    shopSaveScroll();
     renderShop();
     setOverlay(shopOverlay, true);
+    shopMessage('');
+    restoreShopScroll();
+    startShopPreview(shopSelected(), true);
+    const activeCat = shopCatButtons.get(shopUi.category);
+    if (activeCat && window.matchMedia('(max-width: 760px)').matches) {
+      const nav = shop$('shopCategories');
+      const ar = activeCat.getBoundingClientRect(), nr = nav.getBoundingClientRect();
+      if (ar.left < nr.left) nav.scrollLeft -= nr.left - ar.left;
+      else if (ar.right > nr.right) nav.scrollLeft += ar.right - nr.right;
+    }
   }
   function openPack() {
     paused = true;
@@ -14716,69 +14730,540 @@
     el.textContent = bits.join(' · ');
   }
 
-  function renderShop() {
-    const shopMoney = document.getElementById('shopMoney');
-    if (shopMoney) shopMoney.textContent = '$' + (score >= 1000 ? score.toLocaleString('en-US') : String(score));
-    const lvl = level().id;
-    initDailyDeal();
-    const today = todayKey();
-    const chestDone = dailyChestBought === today;
-    let extra = `<div class="shop-item deal-banner"><div class="icon">🎁</div><div class="info"><div class="name">Cofre misterioso</div><div class="desc">1/día · premio al azar ($350)</div></div><div class="price">$350</div><button type="button" id="btnChest" ${chestDone || backpack.length >= PACK_MAX || score < 350 ? 'disabled' : ''}>${chestDone ? 'Ya abierto' : 'Abrir'}</button></div>`;
-    shopList.innerHTML = extra + SHOP.filter((it) => {
-      if (it.minLevel != null && lvl < it.minLevel) return false;
-      // ball skins: hide if active or already in backpack
-      if (it.ballPower != null && (activeBallSkin === it.id || backpack.includes(it.id))) return false;
-      // paddle skins: hide if equipped or already in backpack
-      if (it.paddleSkin && (activePaddleSkin === it.id || backpack.includes(it.id))) return false;
-      return true;
-    }).map((it) => {
-      const price = shopPrice(it);
-      const deal = it.id === dailyDealId;
-      const full = backpack.length >= PACK_MAX;
-      const broke = score < price;
-      const canEquipSkin = !!(it.paddleSkin && ownedSkins[it.id] && activePaddleSkin !== it.id);
-      const disabled = canEquipSkin ? false : (full || broke);
-      let why = '';
-      if (!canEquipSkin) {
-        if (full) why = 'Mochila llena';
-        else if (broke) why = 'Sin fondos';
-      }
-      const iconHtml = it.img
-        ? `<div class="icon"><img src="${it.img}" alt="" style="width:36px;height:36px;object-fit:contain;border-radius:${it.paddleSkin ? '0' : '50%'}"></div>`
-        : `<div class="icon">${it.icon}</div>`;
-      const priceLabel = canEquipSkin
-        ? 'En colección'
-        : ((deal ? '🔥 ' : '') + (price >= 1000 ? ('$' + price.toLocaleString('en-US')) : ('$' + price)));
-      const name = deal ? (it.name + ' (−20%)') : it.name;
-      const btnAttr = canEquipSkin ? `data-equip="${it.id}"` : `data-buy="${it.id}"`;
-      const btnLabel = canEquipSkin ? 'Equipar' : (disabled ? why : 'Comprar');
-      return `<div class="shop-item${deal ? ' daily-deal' : ''}">
-        ${iconHtml}
-        <div class="info"><div class="name">${name}</div><div class="desc">${it.desc}</div></div>
-        <div class="price">${priceLabel}</div>
-        <button type="button" ${btnAttr} ${disabled ? 'disabled' : ''}>${btnLabel}</button>
-      </div>`;
-    }).join('');
-    shopList.querySelectorAll('[data-buy]').forEach((btn) => {
-      btn.addEventListener('click', () => buyItem(btn.getAttribute('data-buy')));
-    });
-    shopList.querySelectorAll('[data-equip]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-equip');
-        const it = SHOP.find((s) => s.id === id);
-        if (!it || !it.paddleSkin) return;
-        activePaddleSkin = id;
-        markSkinOwned(id);
-        hint.classList.add('show');
-        hint.innerHTML = '<strong>' + (it.img ? '<img src="' + it.img + '" alt="" style="width:28px;height:28px;object-fit:contain;vertical-align:middle">' : it.icon) + ' ' + it.name + '</strong><span>Skin de paleta equipada</span>';
-        clearTimeout(window.__hintHide);
-        window.__hintHide = setTimeout(() => { if (!gameOver) hint.classList.remove('show'); }, 1800);
-        renderShop();
-      });
-    });
-    const chestBtn = document.getElementById('btnChest');
-    if (chestBtn) chestBtn.addEventListener('click', () => buyMysteryChest());
+  // —— Tienda rediseñada: categorías derivadas de los productos existentes ——
+  const SHOP_PAGE_SIZE = 24;
+  const SHOP_CHEST = { id: '__chest', name: 'Cofre misterioso', desc: '1/día · premio al azar ($350)', icon: '🎁', price: 350, chest: true, category: 'chests' };
+  const SHOP_CATEGORIES = [
+    { id: 'powerups', label: 'Mejoras', icon: '⚡', group: 'Juego', match: (it) => ['heart', 'shield', 'paddle'].includes(it.id) },
+    { id: 'weapons', label: 'Armas', icon: '🔫', group: 'Juego', match: (it) => ['laser', 'bomb'].includes(it.id) },
+    { id: 'other', label: 'Otros del juego', icon: '🎒', group: 'Juego', match: (it) => !it.paddleSkin && it.ballPower == null && !it.cosmetic && !it.chest },
+    { id: 'chests', label: 'Cofres', icon: '🎁', group: 'Juego', match: (it) => !!it.chest },
+    { id: 'paddleSkins', label: 'Skins de paleta', icon: '🔷', group: 'Cosméticos', match: (it) => !!it.paddleSkin },
+    { id: 'ballSkins', label: 'Skins de bola', icon: '🪩', group: 'Cosméticos', match: (it) => it.ballPower != null },
+    { id: 'outfit', label: 'Trajes y atuendos', icon: '👕', group: 'Cosméticos' },
+    { id: 'accessory', label: 'Accesorios', icon: '👓', group: 'Cosméticos' },
+    { id: 'effect', label: 'Efectos visuales', icon: '✨', group: 'Cosméticos' },
+    { id: 'trail', label: 'Estelas y rastros', icon: '💨', group: 'Cosméticos' },
+    { id: 'animation', label: 'Animaciones y gestos', icon: '🎭', group: 'Cosméticos' },
+    { id: 'special', label: 'Apariencias especiales', icon: '💎', group: 'Cosméticos' }
+  ];
+  const shop$ = (id) => document.getElementById(id);
+  const shopMoneyText = (n) => '$' + Number(n || 0).toLocaleString('en-US');
+  const shopViews = new Map();
+  const shopCatButtons = new Map();
+  let shopCategories = [];
+  let shopBuilt = false;
+  let shopRaf = 0;
+  let shopLastFrame = 0;
+  let shopPreviewStart = 0;
+  let shopPreviewId = null;
+  let shopRendering = false;
+  let shopUi = { category: null, states: {} };
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('mechBricksShopUi_v1') || 'null');
+    if (saved && saved.states && typeof saved.states === 'object') shopUi = saved;
+  } catch (_) {}
+
+  function shopAllItems() { return [SHOP_CHEST, ...SHOP]; }
+  function shopCategoryId(it) {
+    if (it.category) return it.category;
+    const c = SHOP_CATEGORIES.find((cat) => cat.match && cat.match(it));
+    if (c) return c.id;
+    return it.cosmetic ? 'special' : 'other';
   }
+  function shopItems(cat) { return shopAllItems().filter((it) => shopCategoryId(it) === cat); }
+  function shopState(cat = shopUi.category) {
+    if (!shopUi.states[cat]) shopUi.states[cat] = { page: 0, selected: null, scroll: 0, filter: 'all', sort: 'default' };
+    return shopUi.states[cat];
+  }
+  function shopRemember() {
+    try { sessionStorage.setItem('mechBricksShopUi_v1', JSON.stringify(shopUi)); } catch (_) {}
+  }
+  function shopSaveScroll() {
+    const v = shopViews.get(shopUi.category);
+    if (v && !v.grid.hidden && shopOverlay.classList.contains('show')) shopState().scroll = v.grid.scrollTop;
+  }
+  function shopPriceOf(it) { return it.chest ? it.price : shopPrice(it); }
+  function shopIsPermanent(it) { return !!(it.paddleSkin || it.ballPower != null || it.permanent || it.cosmetic); }
+  function shopInfo(it) {
+    const qty = backpack.filter((id) => id === it.id).length;
+    const permanent = shopIsPermanent(it);
+    const equipped = !!(permanent && ((it.paddleSkin && activePaddleSkin === it.id) || (it.ballPower != null && activeBallSkin === it.id) || it.id === activeBallSkin));
+    const chestDone = !!(it.chest && dailyChestBought === todayKey());
+    const owned = permanent ? !!(ownedSkins[it.id] || equipped || qty) : chestDone;
+    const locked = it.minLevel != null && level().id < it.minLevel;
+    const price = shopPriceOf(it);
+    let status = '';
+    if (permanent && owned) status = equipped ? 'Adquirido · Equipado' : 'Adquirido';
+    else if (it.chest && chestDone) status = 'Ya abierto hoy';
+    else if (locked) status = '🔒 Nivel ' + it.minLevel;
+    else if (!permanent && !it.chest && qty) status = 'En mochila ×' + qty;
+    else if (it.id === dailyDealId) status = '🔥 Oferta −20%';
+    return { qty, permanent, equipped, chestDone, owned, locked, price, status };
+  }
+  function shopSetText(el, value) {
+    if (el && el.textContent !== value) el.textContent = value;
+  }
+  function shopIcon(it, cls) {
+    const wrap = document.createElement('span');
+    wrap.className = cls;
+    if (it.img) {
+      const img = document.createElement('img');
+      img.src = it.img;
+      img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.width = 128;
+      img.height = 128;
+      if (it.ballPower != null) img.className = 'shop-round';
+      wrap.appendChild(img);
+    } else wrap.textContent = it.icon || '';
+    return wrap;
+  }
+  function shopPreviewType(it) {
+    if (!it) return null;
+    if (it.preview) return it.preview === 'none' ? null : it.preview;
+    if (it.paddleSkin) return 'paddle';
+    if (it.ballPower != null) return 'ball';
+    return ({ paddle: 'paddle', laser: 'laser', bomb: 'bomb' })[it.id] || null;
+  }
+  function stopShopPreview() {
+    if (shopRaf) cancelAnimationFrame(shopRaf);
+    shopRaf = 0;
+    shopPreviewId = null;
+  }
+
+  function drawShopPreview(now) {
+    const it = shopAllItems().find((s) => s.id === shopPreviewId);
+    const type = shopPreviewType(it);
+    if (!it || !type) return;
+    const cv = shop$('shopPreviewCanvas');
+    const cw = cv.clientWidth, ch = cv.clientHeight;
+    if (!cw || !ch) return;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const bw = Math.round(cw * ratio), bh = Math.round(ch * ratio);
+    if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
+    const pctx = cv.getContext('2d');
+    const aspect = cw / ch;
+    const VH = aspect < 1 ? Math.min(320, 200 / aspect) : 230;
+    const VW = aspect < 1 ? 200 : Math.min(520, VH * aspect);
+    const scale = Math.min(bw / VW, bh / VH);
+    pctx.setTransform(1, 0, 0, 1, 0, 0);
+    pctx.clearRect(0, 0, bw, bh);
+    pctx.setTransform(scale, 0, 0, scale, (bw - VW * scale) / 2, (bh - VH * scale) / 2);
+
+    const saved = { ctx, paddle, ball, W, H, levelIndex, activePaddleSkin, activeBallSkin, paddleTrail, ballAirTrail,
+      paddleDeathAnim, laserCannonsActive, laserBolts, playerBomb, bombs, bombExplosions };
+    try {
+      ctx = pctx;
+      W = VW; H = VH;
+      levelIndex = 0;
+      paddleDeathAnim = null;
+      activePaddleSkin = it.paddleSkin ? it.id : 'classic';
+      activeBallSkin = it.ballPower != null ? it.id : null;
+      laserCannonsActive = type === 'laser';
+      paddleTrail = []; ballAirTrail = []; laserBolts = []; bombs = []; bombExplosions = []; playerBomb = null;
+      const t = ((now - shopPreviewStart) / 1000) % 4;
+      const pw = Math.min(VW * (it.id === 'paddle' ? 0.66 : 0.50), it.id === 'paddle' ? 230 : 175);
+      const center = (time) => VW / 2 + Math.sin(time * Math.PI) * Math.max(0, Math.min(VW * 0.20, (VW - pw) / 2 - 8));
+      const ph = pw * 0.34;
+      const py = VH - ph - 25;
+      const cx = center(t);
+      paddle = { x: cx - pw / 2, y: py, w: pw, h: ph, r: 7 };
+      for (let i = 8; i >= 1; i--) {
+        paddleTrail.push({ x: center(t - i * 0.035), y: py + ph / 2 + 4, w: pw * 0.9, h: ph, life: 1 - i / 9 });
+      }
+      const r = 15;
+      const top = 30;
+      const bottom = py - r - 2;
+      const pos = (time) => {
+        const phase = ((time % 2) + 2) % 2;
+        const f = phase <= 1 ? phase : 2 - phase;
+        return { x: center(time), y: bottom - (bottom - top) * Math.sin(f * Math.PI / 2), r };
+      };
+      ball = pos(t);
+      drawPaddle();
+      if (type === 'laser') {
+        const xs = cannonXs();
+        for (let j = 0; j < 3; j++) {
+          const f = (t * 1.5 + j / 3) % 1;
+          for (let k = 0; k < 2; k++) laserBolts.push({ x: xs[k], y: py - f * (py - 12), r: 5 });
+        }
+        drawLaserBeams();
+      } else if (type === 'bomb') {
+        const f = (t % 2) / 2;
+        if (f < 0.4) {
+          playerBomb = { alive: true, phase: 'armed', x: cx, y: py - 12 - (f / 0.4) * 100, r: 12, ds: 1 };
+          drawPlayerBomb();
+        } else {
+          const et = (f - 0.4) / 0.6 * 1.28;
+          bombExplosions = [{ x: center(t - (f - 0.4) * 2), y: py - 112, r: 40, t: et, dur: 1.28, rot: 0, rotVel: 0, flipX: 1, ds: 1 }];
+          drawBombExplosions();
+          drawBall();
+        }
+      } else {
+        if (it.id === 'ballsilbadora') {
+          for (let i = 10; i >= 1; i--) {
+            const p = pos(t - i * 0.025);
+            ballAirTrail.push({ x: p.x, y: p.y, r: r * 0.65, life: 1 - i / 11, maxLife: 1, ds: 1 });
+          }
+          drawBallAirTrail();
+        }
+        drawBall();
+      }
+    } finally {
+      ({ ctx, paddle, ball, W, H, levelIndex, activePaddleSkin, activeBallSkin, paddleTrail, ballAirTrail,
+        paddleDeathAnim, laserCannonsActive, laserBolts, playerBomb, bombs, bombExplosions } = saved);
+    }
+  }
+
+  function startShopPreview(it, immediate = false) {
+    if (!shopOverlay.classList.contains('show') || !shopPreviewType(it)) {
+      stopShopPreview();
+      return;
+    }
+    if (shopPreviewId !== it.id || immediate) {
+      shopPreviewId = it.id;
+      shopPreviewStart = performance.now() - 350;
+      drawShopPreview(performance.now());
+    }
+    if (shopRaf) return;
+    const tick = (now) => {
+      shopRaf = 0;
+      if (!shopOverlay.classList.contains('show')) { stopShopPreview(); return; }
+      if (now - shopLastFrame >= 32) {
+        shopLastFrame = now;
+        drawShopPreview(now);
+      }
+      shopRaf = requestAnimationFrame(tick);
+    };
+    shopRaf = requestAnimationFrame(tick);
+  }
+
+  function shopFiltered(cat) {
+    const st = shopState(cat);
+    const list = shopItems(cat).filter((it) => {
+      const info = shopInfo(it);
+      const acquired = info.permanent ? info.owned : (it.chest ? info.chestDone : info.qty > 0);
+      if (st.filter === 'owned') return acquired;
+      if (st.filter === 'available') return !info.locked && !info.owned;
+      return true;
+    });
+    if (st.sort === 'asc') list.sort((a, b) => shopPriceOf(a) - shopPriceOf(b));
+    if (st.sort === 'desc') list.sort((a, b) => shopPriceOf(b) - shopPriceOf(a));
+    return list;
+  }
+
+  function buildShop() {
+    if (shopBuilt) return;
+    shopBuilt = true;
+    shop$('shopCategories').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-shop-cat]');
+      if (!b || b.dataset.shopCat === shopUi.category) return;
+      shopSaveScroll();
+      if (shop$('shopDetail').classList.contains('expanded')) shop$('shopToggle').click();
+      shopUi.category = b.dataset.shopCat;
+      shopMessage('');
+      renderShop();
+    });
+    shop$('shopFilter').addEventListener('change', (e) => shopChangeFilter('filter', e.target.value));
+    shop$('shopFilters').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-shop-filter]');
+      if (b) shopChangeFilter('filter', b.dataset.shopFilter);
+    });
+    shop$('shopSort').addEventListener('change', (e) => shopChangeFilter('sort', e.target.value));
+    shop$('shopPrev').addEventListener('click', () => shopTurnPage(-1));
+    shop$('shopNext').addEventListener('click', () => shopTurnPage(1));
+    shopList.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-shop-item]');
+      if (!card) return;
+      shopSaveScroll();
+      shopState().selected = card.dataset.shopItem;
+      shopMessage('');
+      const v = shopViews.get(shopUi.category);
+      v.cards.forEach((el, id) => {
+        const on = id === card.dataset.shopItem;
+        el.classList.toggle('selected', on);
+        el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      renderShopDetail();
+      shopRemember();
+    });
+    shop$('shopBuy').addEventListener('click', () => {
+      const it = shopSelected();
+      if (!it) return;
+      const info = shopInfo(it);
+      if (info.locked || info.owned || score < info.price || backpack.length >= PACK_MAX) return;
+      shopSaveScroll();
+      const before = backpack.length;
+      shopState().keepSelected = true;
+      if (it.chest) {
+        buyMysteryChest();
+        if (backpack.length !== before) {
+          const got = SHOP.find((s) => s.id === backpack[backpack.length - 1]);
+          shopMessage(got ? 'Obtuviste: ' + got.name : 'Cofre abierto');
+        }
+      } else {
+        buyItem(it.id);
+        if (backpack.length !== before) shopMessage('Guardado en la mochila');
+      }
+      shopState().keepSelected = true;
+      renderShop();
+      shopRemember();
+    });
+    shop$('shopEquip').addEventListener('click', () => {
+      const it = shopSelected();
+      if (!it) return;
+      const info = shopInfo(it);
+      if (!info.permanent || !info.owned || info.equipped) return;
+      shopSaveScroll();
+      const idx = backpack.indexOf(it.id);
+      if (idx >= 0) useItem(idx);
+      else if (it.paddleSkin) {
+        activePaddleSkin = it.id;
+        markSkinOwned(it.id);
+      } else if (it.ballPower != null) {
+        activeBallSkin = it.id;
+        markSkinOwned(it.id);
+      } else return;
+      updateHud();
+      renderShop();
+      shopMessage('');
+    });
+    const detail = shop$('shopDetail');
+    const setExpanded = (on) => {
+      shopSaveScroll();
+      detail.classList.toggle('expanded', on);
+      const toggle = shop$('shopToggle');
+      toggle.setAttribute('aria-expanded', on ? 'true' : 'false');
+      toggle.textContent = on ? '⌄ Reducir' : '⌃ Ampliar vista previa';
+      if (shopPreviewId) requestAnimationFrame(() => {
+        if (shopOverlay.classList.contains('show') && shopPreviewId) drawShopPreview(performance.now());
+      });
+      restoreShopScroll();
+    };
+    shop$('shopToggle').addEventListener('click', () => setExpanded(!detail.classList.contains('expanded')));
+    for (const type of ['pointerdown', 'pointerup', 'touchstart', 'touchmove', 'wheel']) {
+      shopOverlay.addEventListener(type, (e) => e.stopPropagation(), { passive: true });
+    }
+  }
+
+  function shopMessage(msg) { shopSetText(shop$('shopMessage'), msg); }
+  function shopSelected() {
+    const st = shopState();
+    return shopAllItems().find((it) => it.id === st.selected && shopCategoryId(it) === shopUi.category) || null;
+  }
+  function shopChangeFilter(key, value) {
+    const st = shopState();
+    if (st[key] === value) return;
+    st[key] = value;
+    st.page = 0;
+    st.scroll = 0;
+    st.selected = null;
+    shopMessage('');
+    renderShop();
+  }
+  function shopTurnPage(delta) {
+    const st = shopState();
+    const pages = Math.max(1, Math.ceil(shopFiltered(shopUi.category).length / SHOP_PAGE_SIZE));
+    const next = Math.max(0, Math.min(pages - 1, st.page + delta));
+    if (next === st.page) return;
+    st.page = next;
+    st.scroll = 0;
+    st.selected = null;
+    shopMessage('');
+    renderShop();
+  }
+  function restoreShopScroll() {
+    const cat = shopUi.category;
+    const v = shopViews.get(cat);
+    if (!v) return;
+    v.grid.scrollTop = shopState(cat).scroll || 0;
+  }
+
+  function renderShopDetail() {
+    const it = shopSelected();
+    const type = shopPreviewType(it);
+    const cv = shop$('shopPreviewCanvas');
+    const icon = shop$('shopPreviewIcon');
+    const buy = shop$('shopBuy');
+    const equip = shop$('shopEquip');
+    const key = (it ? it.id : '') + ':' + (type || 'icon');
+    if (icon.dataset.key !== key) {
+      icon.replaceChildren();
+      if (it && !type) icon.appendChild(shopIcon(it, 'shop-icon'));
+      icon.dataset.key = key;
+    }
+    cv.hidden = !type;
+    icon.hidden = !!type || !it;
+    const cat = shopCategories.find((c) => c.id === shopUi.category);
+    shopSetText(shop$('shopDetailKind'), it && cat ? cat.label : 'Vista previa');
+    shopSetText(shop$('shopDetailName'), it ? it.name : 'Sin artículos');
+    shopSetText(shop$('shopDetailDesc'), it ? it.desc : 'No hay artículos con este filtro.');
+    shopSetText(shop$('shopDetailPrice'), it ? shopMoneyText(shopPriceOf(it)) : '');
+    buy.removeAttribute('data-buy');
+    buy.id = 'shopBuy';
+    if (!it) {
+      buy.disabled = true;
+      buy.textContent = 'Comprar';
+      equip.hidden = true;
+      shopSetText(shop$('shopDetailStatus'), '');
+      stopShopPreview();
+      return;
+    }
+    const info = shopInfo(it);
+    let label = it.chest ? 'Abrir cofre' : 'Comprar';
+    let disabled = false;
+    if (info.permanent && info.owned) { label = 'Adquirido'; disabled = true; }
+    else if (info.chestDone) { label = 'Ya abierto'; disabled = true; }
+    else if (info.locked) { label = '🔒 Nivel ' + it.minLevel; disabled = true; }
+    else if (backpack.length >= PACK_MAX) { label = 'Mochila llena'; disabled = true; }
+    else if (score < info.price) { label = 'Sin fondos'; disabled = true; }
+    buy.disabled = disabled;
+    shopSetText(buy, label);
+    buy.setAttribute(it.chest ? 'data-chest' : 'data-buy', it.chest ? '1' : it.id);
+    if (!it.chest) buy.removeAttribute('data-chest');
+    const canEquip = info.permanent && info.owned && !info.equipped && !!(it.paddleSkin || it.ballPower != null);
+    equip.hidden = !canEquip;
+    shopSetText(shop$('shopDetailStatus'), info.status || (it.chest ? 'Disponible una vez al día' : info.permanent ? 'Compra permanente' : 'Consumible'));
+    startShopPreview(it);
+  }
+
+  function renderShop() {
+    if (shopRendering) return;
+    shopRendering = true;
+    try {
+      buildShop();
+      initDailyDeal();
+      const all = shopAllItems();
+      const defs = SHOP_CATEGORIES.slice();
+      for (const it of all) {
+        const id = shopCategoryId(it);
+        if (!defs.some((c) => c.id === id)) defs.push({ id, label: it.categoryName || id, icon: it.categoryIcon || it.icon || '•', group: it.cosmetic ? 'Cosméticos' : 'Juego' });
+      }
+      shopCategories = defs.filter((c) => all.some((it) => shopCategoryId(it) === c.id));
+      if (!shopCategories.some((c) => c.id === shopUi.category)) shopUi.category = shopCategories.length ? shopCategories[0].id : null;
+      if (!shopUi.category) return;
+      shopSetText(shop$('shopMoney'), shopMoneyText(score));
+      shopSetText(shop$('shopSlots'), 'Mochila ' + backpack.length + ' / ' + PACK_MAX);
+      const nav = shop$('shopCategories');
+      for (const [id, b] of shopCatButtons) {
+        if (!shopCategories.some((c) => c.id === id)) { b.remove(); shopCatButtons.delete(id); }
+      }
+      let lastGroup = null;
+      shopCategories.forEach((c) => {
+        let b = shopCatButtons.get(c.id);
+        if (!b) {
+          b = document.createElement('button');
+          b.type = 'button';
+          b.dataset.shopCat = c.id;
+          const ic = document.createElement('span'); ic.className = 'shop-cat-icon'; ic.textContent = c.icon;
+          const label = document.createElement('span'); label.className = 'shop-cat-label'; label.textContent = c.label;
+          const n = document.createElement('span'); n.className = 'shop-cat-count';
+          b.append(ic, label, n);
+          nav.appendChild(b);
+          shopCatButtons.set(c.id, b);
+        }
+        b.classList.toggle('group-start', lastGroup !== null && lastGroup !== c.group);
+        lastGroup = c.group;
+        const active = c.id === shopUi.category;
+        b.classList.toggle('selected', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+        shopSetText(b.querySelector('.shop-cat-count'), String(shopItems(c.id).length));
+      });
+
+      const cat = shopUi.category;
+      const st = shopState(cat);
+      const list = shopFiltered(cat);
+      const pages = Math.max(1, Math.ceil(list.length / SHOP_PAGE_SIZE));
+      st.page = Math.max(0, Math.min(pages - 1, st.page | 0));
+      const pageItems = list.slice(st.page * SHOP_PAGE_SIZE, (st.page + 1) * SHOP_PAGE_SIZE);
+      if (!st.keepSelected || !shopSelected()) {
+        if (!pageItems.some((it) => it.id === st.selected)) st.selected = pageItems.length ? pageItems[0].id : null;
+      }
+      st.keepSelected = false;
+
+      let v = shopViews.get(cat);
+      if (!v) {
+        const grid = document.createElement('div');
+        grid.className = 'shop-grid';
+        grid.dataset.grid = cat;
+        const view = { grid, cards: new Map() };
+        grid.addEventListener('scroll', () => {
+          if (!shopRendering && shopUi.category === cat && !grid.hidden && shopOverlay.classList.contains('show')) {
+            shopState(cat).scroll = grid.scrollTop;
+          }
+        }, { passive: true });
+        shopList.appendChild(grid);
+        shopViews.set(cat, view);
+        v = view;
+      }
+      for (const [id, view] of shopViews) {
+        if (id !== cat && !view.grid.hidden) view.grid.hidden = true;
+      }
+      v.grid.hidden = false;
+
+      // Reuse cards and only change the DOM order when the visible result changes.
+      const desired = pageItems.map((it) => {
+        let card = v.cards.get(it.id);
+        if (!card) {
+          card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'shop-card';
+          card.dataset.shopItem = it.id;
+          card.appendChild(shopIcon(it, 'shop-icon'));
+          for (const cls of ['shop-card-name', 'shop-card-status', 'shop-card-price']) {
+            const span = document.createElement('span');
+            span.className = cls;
+            card.appendChild(span);
+          }
+          v.cards.set(it.id, card);
+        }
+        const info = shopInfo(it);
+        card.classList.toggle('selected', st.selected === it.id);
+        card.setAttribute('aria-pressed', st.selected === it.id ? 'true' : 'false');
+        card.classList.toggle('locked', info.locked);
+        shopSetText(card.children[1], it.name);
+        shopSetText(card.children[2], (info.permanent && info.owned ? (info.equipped ? 'Equipado' : 'Cosmético') : info.status) || (shopIsPermanent(it) ? 'Cosmético' : it.chest ? 'Diario' : 'Consumible'));
+        shopSetText(card.children[3], info.permanent && info.owned ? 'Adquirido' : shopMoneyText(info.price));
+        return card;
+      });
+      const current = Array.from(v.grid.children).filter((el) => el.classList.contains('shop-card'));
+      if (current.length !== desired.length || current.some((el, i) => el !== desired[i])) {
+        v.grid.replaceChildren(...desired);
+      }
+      if (!desired.length) {
+        if (!v.grid.querySelector('.shop-empty')) {
+          const empty = document.createElement('p');
+          empty.className = 'shop-empty';
+          empty.textContent = 'No hay artículos con este filtro.';
+          v.grid.appendChild(empty);
+        }
+      } else {
+        const empty = v.grid.querySelector('.shop-empty');
+        if (empty) empty.remove();
+      }
+      const c = shopCategories.find((x) => x.id === cat);
+      shopSetText(shop$('shopCatalogTitle'), c.label);
+      shop$('shopFilter').value = st.filter;
+      shop$('shopSort').value = st.sort;
+      shop$('shopFilters').querySelectorAll('[data-shop-filter]').forEach((b) => {
+        const on = b.dataset.shopFilter === st.filter;
+        b.classList.toggle('selected', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      shop$('shopPager').hidden = pages <= 1;
+      shop$('shopPrev').disabled = st.page === 0;
+      shop$('shopNext').disabled = st.page >= pages - 1;
+      shopSetText(shop$('shopPageLabel'), (st.page + 1) + ' / ' + pages);
+      renderShopDetail();
+      restoreShopScroll();
+      shopRemember();
+    } finally {
+      shopRendering = false;
+    }
+  }
+
 
   function renderPack() {
     const packMoney = document.getElementById('packMoney');
