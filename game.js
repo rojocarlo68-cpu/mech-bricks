@@ -193,6 +193,18 @@
   let nightDark = null;
   let nightLight = null;
   let nightBallImg = null;
+  let nightBallLight = null;
+  // Darkness overlay opacity. 0.84 matched the first night screenshots; 0.90 is about 35% less ambient.
+  const NIGHT_DARK = (() => {
+    const base = 0.90;
+    try {
+      const q = new URLSearchParams(location.search);
+      if (!q.has('dark')) return base;
+      const v = Number(q.get('dark'));
+      if (!Number.isFinite(v)) return base;
+      return Math.max(0, Math.min(1, v));
+    } catch (_) { return base; }
+  })();
   function level() { return LEVELS[levelIndex]; }
   function levelBallSpeedMult() {
     let m = level().ballSpeed || 1;
@@ -14892,6 +14904,20 @@
       g.fillRect(0, 0, 128, 128);
       nightLight = c;
     }
+    if (!nightBallLight) {
+      const c = document.createElement('canvas');
+      c.width = 160; c.height = 160;
+      const g = c.getContext('2d');
+      const grd = g.createRadialGradient(80, 80, 2, 80, 80, 80);
+      grd.addColorStop(0, 'rgba(255,255,255,1)');
+      grd.addColorStop(0.22, 'rgba(255,255,255,0.96)');
+      grd.addColorStop(0.48, 'rgba(255,255,255,0.62)');
+      grd.addColorStop(0.75, 'rgba(255,255,255,0.24)');
+      grd.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grd;
+      g.fillRect(0, 0, 160, 160);
+      nightBallLight = c;
+    }
     if (!nightBallImg) {
       nightBallImg = new Image();
       nightBallImg.src = 'night-ball.png';
@@ -14963,7 +14989,7 @@
     dc.globalCompositeOperation = 'source-over';
     dc.globalAlpha = 1;
     dc.clearRect(0, 0, dw, dh);
-    dc.fillStyle = 'rgba(3, 6, 16, 0.84)';
+    dc.fillStyle = 'rgba(3, 6, 16, ' + NIGHT_DARK + ')';
     dc.fillRect(0, 0, dw, dh);
     dc.globalCompositeOperation = 'destination-out';
 
@@ -14971,10 +14997,19 @@
       const v = nightVisorPos();
       nightPunch(dc, v.x, v.y, 78, 0.95);
     }
-    if (ball) nightPunch(dc, ball.x, ball.y, Math.max(70, ball.r * 7), 1);
+    const flick = 0.94 + 0.06 * Math.sin(performance.now() * 0.011);
+    if (ball && nightBallLight) {
+      const sc = dc.canvas.width / W;
+      const rad = 130;
+      dc.globalAlpha = flick;
+      dc.drawImage(nightBallLight, (ball.x - rad) * sc, (ball.y - rad) * sc, rad * 2 * sc, rad * 2 * sc);
+    }
     if (paddle) {
-      nightPunch(dc, paddle.x + paddle.w / 2, paddle.y + paddle.h * 0.4, Math.max(54, paddle.w * 0.7), 0.9);
-      nightPunch(dc, paddle.x + paddle.w / 2, paddle.y + paddle.h + 16, 36, 0.7);
+      const px = paddle.x + paddle.w / 2;
+      nightPunch(dc, px, paddle.y + paddle.h * 0.45, Math.max(62, paddle.w * 0.85), 0.92);
+      nightPunch(dc, paddle.x + paddle.w * 0.18, paddle.y + paddle.h * 0.55, 34, 0.8);
+      nightPunch(dc, paddle.x + paddle.w * 0.82, paddle.y + paddle.h * 0.55, 34, 0.8);
+      nightPunch(dc, px, paddle.y + paddle.h + 22, 58, 0.88);
     }
     if (particles) {
       for (let i = 0; i < particles.length; i++) {
@@ -14999,13 +15034,24 @@
     dc.globalAlpha = 1;
     dc.globalCompositeOperation = 'source-over';
     ctx.save();
-    ctx.drawImage(nightDark, 0, 0, W, H);
+    ctx.drawImage(nightDark, -24, -24, W + 48, H + 48);
     ctx.restore();
 
     // Keep the light sources themselves readable on top of the darkness.
     if (ball && nightBallImg && nightBallImg.complete && nightBallImg.naturalWidth) {
       const s = ball.r * 2.35;
       ctx.drawImage(nightBallImg, ball.x - s / 2, ball.y - s / 2, s, s);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const wg = ctx.createRadialGradient(ball.x, ball.y, ball.r * 0.4, ball.x, ball.y, 110);
+      wg.addColorStop(0, 'rgba(255,170,70,0.28)');
+      wg.addColorStop(0.35, 'rgba(255,120,40,0.12)');
+      wg.addColorStop(1, 'rgba(255,90,20,0)');
+      ctx.fillStyle = wg;
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, 110, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
     if (nightVisorOn()) {
       const v = nightVisorPos();
