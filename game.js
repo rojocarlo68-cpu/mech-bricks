@@ -135,7 +135,19 @@
       paddleScale: 0.96, groundFrac: 0.84, dodge: true, fly: true, mechScale: 0.75, irregularBricks: true,
     },
     {
-      id: 5, name: 'Nivel 5', mech: 'mech-level5.png', bg: 'bg-level5.jpg',
+      id: 5, name: 'Nivel 5', mech: 'mech-level5.png', bg: 'bg-level5.jpg', nightBg: 'bg-level5-night.webp?v=145',
+      hdBricks: true, electrical: true, nightBgReveal: .24,
+      nightBgCover: { focusX: .50, portraitFocusX: .57, portraitTop: true, focusY: 0 },
+      nightSceneryLight: {
+        bounds: [.36, 0, .64, .40],
+        glows: [[.50, .14, .13, '130,165,255', .32], [.50, .14, .05, '180,205,255', .22]]
+      },
+      nightLamps: [
+        { color: '170,210,255', pos: [[369,390], [376,345], [294,368], [298,347]] },
+        { color: '170,210,255', pos: [[495,389], [504,442], [481,344], [501,358]] },
+        { color: '255,150,55', pos: [[365,424], [330,372], [392,476], [336,433]] },
+        { color: '255,150,55', pos: [[496,423], [481,474], [510,382], [473,452]] }
+      ],
       spriteAnim: true,
       animMode: 'flyer',
       anchorMode: 'core',

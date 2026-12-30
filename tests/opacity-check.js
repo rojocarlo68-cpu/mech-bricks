@@ -197,7 +197,7 @@ module.exports={HOOK,assertOpaque,open};
 
 if(require.main===module)(async()=>{
  const levels=process.argv.slice(2).map(Number).filter(Boolean);
- if(!levels.length)levels.push(1,2,3,4);
+ if(!levels.length)levels.push(1,2,3,4,5);
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',args:['--no-sandbox']});
  let failed=false;
  try{
