@@ -249,7 +249,11 @@
       ],
       paddleScale: 0.81, groundFrac: 0.8, ballSpeed: 1.1, brickDamageMult: 1.3 },
     // Nivel 10 — Boiler Unit B-07: giro 360° con bola gigante de arena + embestida con zarpazo a la cámara.
-    { id: 10, name: 'Nivel 10', mech: 'boiler-b07-front.png?v=1', warden: true, boiler: true, bg: 'bg-level9.jpg?v=1',
+    { id: 10, wardenHD: true, nightEnabled: true, electrical: true,
+      nightBg: 'bg-level10-night.webp?v=151', nightBgReveal: .38,
+      nightSceneryLight: { bounds: [0,0,1,1], glows: [[.66,.115,.13,'150,185,255',.24],[.2,.43,.14,'80,140,255',.13]] },
+      wardenLamps: [{"color":"40,150,255","size":0.025,"pos":[[0.548,0.174],null,null,null,[0.515,0.207]]},{"color":"40,150,255","size":0.025,"pos":[[0.632,0.179],null,null,null,[0.627,0.211]]},{"color":"50,145,255","size":0.032,"pos":[[0.428,0.085],[0.525,0.065],[0.454,0.066],[0.47,0.065],[0.387,0.09]]},{"color":"50,145,255","size":0.03,"pos":[[0.673,0.09],[0.38,0.075],[0.637,0.069],[0.614,0.075],[0.683,0.09]]},{"color":"50,145,255","size":0.03,"pos":[[0.318,0.105],null,[0.378,0.09],null,[0.282,0.11]]},{"color":"50,145,255","size":0.03,"pos":[null,null,[0.7,0.1],null,[0.593,0.11]]}],
+      name: 'Nivel 10', mech: 'boiler-b07-front.png?v=1', warden: true, boiler: true, bg: 'bg-level9.jpg?v=1',
       wardenFrames: [
         { src: 'boiler-b07-front.png?v=1',   ex: 0.5844, ey: 0.1757 },
         { src: 'boiler-b07-side-l.png?v=1',  ex: 0.4800, ey: 0.1750 },
@@ -8211,10 +8215,12 @@
     'drone-l10-side-l.png?v=1',
   ];
   let l10DroneFrameCache = null;
+  let l10DroneHDImages = [];
 
   async function loadL10DroneAssets() {
     if (l10DroneFrameCache) return l10DroneFrameCache;
     const imgs = await Promise.all(DRONE_L10_SRCS.map((src) => loadImg(src)));
+    l10DroneHDImages = imgs;
     l10DroneFrameCache = imgs.map((img) => {
       const w = img.naturalWidth, h = img.naturalHeight;
       const off = document.createElement('canvas');
@@ -9451,6 +9457,7 @@
 
   function droneCollapse(D) {
     if (!D || D.collapsed) return;
+    if (level().wardenHD) l10DroneHDSync(D);
     D.collapsed = true;
     D.visible = false;
     const stand = [];
@@ -9471,6 +9478,7 @@
         b.alive = false; b.falling = false; b.settled = false;
       }
     }
+    if (level().wardenHD) l10DroneHDSync(D, true);
     D.grid.fill(-1);
     for (const cv of D.layers) cv.getContext('2d').clearRect(0, 0, cv.width, cv.height);
     window.__hudBrickDirty = true;
@@ -9744,6 +9752,11 @@
 
   function beginL10DronesPhase(fromBoot) {
     if (!wd || !l10DroneFrameCache) return;
+    if (level().wardenHD) {
+      wdHDSync();
+      for (const c of l8VisualChunks) if (c.landed) c.age = Math.max(c.age, 2.6);
+      l8VisualChunks = l8VisualChunks.filter(c => !c.landed);
+    }
     wd.phase = 'drones';
     wd.state = 'drones';
     wd.collapsed = false;
@@ -9866,7 +9879,7 @@
         continue;
       }
 
-      if (D.fireState === 'charge') {
+      if (D.fireState === 'charge' && !(maskOnly && level().wardenHD)) {
         D.chargeT += dt;
         D.vx *= Math.pow(0.06, dt);
         D.vs *= Math.pow(0.06, dt);
@@ -10065,20 +10078,36 @@
     groundY = Math.max(H * 0.80, wardenHorizonY() + 4);
   }
 
-  function drawL10Drones() {
+  function drawL10Drones(maskOnly) {
     if (!isL10Drones()) return;
     const order = wd.drones.slice().sort((a, b) => a.s - b.s);
     for (const D of order) {
       if (D.collapsed || !D.visible) continue;
       const x = D.originX, y = D.originY, w = D.mechW, h = D.mechH;
 
+      if (!(maskOnly && level().wardenHD)) {
       ctx.save();
       const glowY = D.baseY - h * 0.20;
       const pulse = 0.82 + 0.18 * Math.sin(wd.t * 14 + D.bobPhase);
       const rotorOffsets = D.active === 0 ? [-0.24, 0.24] : (D.active === 1 ? [-0.20, 0.18] : [0.20, -0.18]);
-      for (const rox of rotorOffsets) {
+      for (let ri = 0; ri < rotorOffsets.length; ri++) {
+        const rox = rotorOffsets[ri];
         const rx = D.x + rox * w;
         const gr = w * 0.17 * pulse;
+        if (level().wardenHD) {
+          const V = l10DroneHDSync(D);
+          const f = D.active || 0;
+          const idx = f === 2 ? 1-ri : ri;
+          let p = L10_DRONE_LIGHTS[f][idx];
+          const bound = V && V.bindings[f + ':' + idx];
+          if (bound && (!bound.alive || bound.falling || bound.settled)) continue;
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = .48 * pulse;
+          ctx.drawImage(l8LampSprite('255,185,45'), D.originX + p[0]*w-gr, D.originY + p[1]*h-gr*.5, gr*2, gr*2);
+          ctx.restore();
+          continue;
+        }
         const g = ctx.createRadialGradient(rx, glowY, gr * 0.1, rx, glowY + gr * 0.35, gr);
         g.addColorStop(0, 'rgba(255, 225, 110, 0.45)');
         g.addColorStop(0.5, 'rgba(255, 185, 45, 0.20)');
@@ -10089,18 +10118,22 @@
         ctx.fill();
       }
       ctx.restore();
+      }
 
       ctx.save();
-      ctx.imageSmoothingEnabled = false;
-      if (D.alpha != null && D.alpha < 1) ctx.globalAlpha = Math.max(0, D.alpha);
+      const HD = level().wardenHD ? l10DroneHDSync(D) : null;
+      const layers = HD ? HD.layers : D.layers;
+      ctx.imageSmoothingEnabled = !!HD;
+      if (HD) ctx.imageSmoothingQuality = 'high';
+      if (D.alpha != null && D.alpha < 1) ctx.globalAlpha = HD ? (D.alpha > 0 ? 1 : 0) : Math.max(0, D.alpha);
       if (D.blend) {
         const u = Math.min(1, D.blend.t / D.blend.dur);
-        ctx.globalAlpha = 1 - u;
-        ctx.drawImage(D.layers[D.blend.from], x, y, w, h);
+        ctx.globalAlpha = HD ? ctx.globalAlpha : 1 - u;
+        ctx.drawImage(layers[D.blend.from], x, y, w, h);
         ctx.globalAlpha = u;
-        ctx.drawImage(D.layers[D.blend.to], x, y, w, h);
+        ctx.drawImage(layers[D.blend.to], x, y, w, h);
       } else {
-        ctx.drawImage(D.layers[D.active], x, y, w, h);
+        ctx.drawImage(layers[D.active], x, y, w, h);
       }
       ctx.restore();
 
@@ -10466,7 +10499,7 @@
     const spd = Math.max(0.2, wd.speedK || 0.3);
 
     // 1. Ruedas girando a toda velocidad hacia el jugador (frames 0..3: cuerpo completo)
-    if (wd.active !== 4 && mw > 26) {
+    if (!level().wardenHD && wd.active !== 4 && mw > 26) {
       const isSide = (wd.active === 1 || wd.active === 3);
       const wheels = isSide
         ? [{ x: wd.cx, y: wd.baseY - mh * 0.105, rx: mw * 0.18, ry: mh * 0.105 }]
@@ -10498,6 +10531,7 @@
       }
     }
 
+    if (!level().wardenHD) {
     // 2. Pulso y chispas azules en las chimeneas superiores de caldera
     const flick = 0.72 + 0.28 * Math.sin(wd.t * 28) * Math.cos(wd.t * 17);
     const fxY = oy + mh * (wd.active === 4 ? 0.05 : 0.045);
@@ -10517,6 +10551,8 @@
       ctx.fill();
     }
     ctx.restore();
+
+    }
 
     // 3. Vórtice de energía azul y carga durante el giro de 360°
     if (wd.state === 'spin360') {
@@ -13925,6 +13961,7 @@
     }
     if (level().warden && level().wardenHD && wd) {
       wdHDSync();
+      if (isL10Drones()) for (const D of wd.drones) l10DroneHDSync(D);
       l8UpdateVisualChunks(dt);
     }
     if (level().queenBoss) {
@@ -16195,9 +16232,8 @@
 
   function drawLooseBricks() {
     if (level().warden && level().wardenHD) {
-      if (!isL10Drones()) { l8DrawVisualChunks(); return; }
-      if (typeof wdDrawDroneDebris === 'function' && wdDrawDroneDebris()) return;
       l8DrawVisualChunks();
+      return;
     }
     if (level().queenBoss) {
       const S = l8CurrentStructure();
@@ -17171,6 +17207,122 @@
     for(const c of V.layers)c.getContext('2d').clearRect(b.ix*WD_LP,b.iy*WD_LP,WD_LP,WD_LP);
   }
 
+
+  // Level 10 drones: full source images with persistent damage.
+  const L10_DRONE_HD_LP = 8;
+  let l10DroneHDSources = null;
+
+  function l10DroneHDSync(D, collapse) {
+    if (!D || !l10DroneHDImages.length) return null;
+    const lp = L10_DRONE_HD_LP;
+    let V = D.hd;
+    if (!V) {
+      if (!l10DroneHDSources) l10DroneHDSources = l10DroneHDImages.map(img => l8Opaque(img));
+      const layers = l10DroneHDSources.map(src => {
+        const c = document.createElement('canvas');
+        c.width = DRONE_C * lp; c.height = DRONE_R * lp;
+        const g = c.getContext('2d');
+        g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+        g.drawImage(src, 0, 0, c.width, c.height);
+        hdMakeOpaque(c);
+        return c;
+      });
+      V = D.hd = { layers, state: new Uint8Array(D.bricks.length),
+        x: D.originX, y: D.originY, w: D.mechW, h: D.mechH, lamps: null, bindings: {} };
+      D.bricks.forEach((b,i) => {
+        const on = b.alive && !b.falling && !b.settled;
+        V.state[i] = on ? 1 : 0;
+        if (!on) for (const c of layers) c.getContext('2d').clearRect(b.ix*lp,b.iy*lp,lp,lp);
+      });
+      return V;
+    }
+    if (!D.collapsed && D.visible && D.originX > -9999) {
+      V.x=D.originX; V.y=D.originY; V.w=D.mechW; V.h=D.mechH;
+    }
+    let changed=null;
+    for(let i=0;i<D.bricks.length;i++){
+      const b=D.bricks[i];
+      if(V.state[i] && !(b.alive && !b.falling && !b.settled)) (changed || (changed=[])).push(i);
+    }
+    if(!changed)return V;
+    const f=D.active||0;
+    const tile=collapse||changed.length>100?12:5;
+    const groups=new Map();
+    for(const i of changed){
+      const b=D.bricks[i];
+      if(!D.vis[f][b.key])continue;
+      const key=Math.floor(b.ix/tile)+':'+Math.floor(b.iy/tile);
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(b);
+    }
+    let arr=Array.from(groups.values()).sort((a,b)=>b.length-a.length).slice(0,collapse?12:5);
+    const ground=Math.max(wardenHorizonY()+4,H*.80);
+    for(const group of arr){
+      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+      for(const b of group){
+        x0=Math.min(x0,b.ix);y0=Math.min(y0,b.iy);
+        x1=Math.max(x1,b.ix+1);y1=Math.max(y1,b.iy+1);
+      }
+      const c=document.createElement('canvas');
+      c.width=(x1-x0)*lp;c.height=(y1-y0)*lp;
+      const g=c.getContext('2d');
+      g.beginPath();
+      for(const b of group)g.rect((b.ix-x0)*lp,(b.iy-y0)*lp,lp,lp);
+      g.clip();
+      g.drawImage(V.layers[f],x0*lp,y0*lp,c.width,c.height,0,0,c.width,c.height);
+      const w=c.width/V.layers[f].width*V.w,h=c.height/V.layers[f].height*V.h;
+      const x=V.x+(x0+x1)/2/DRONE_C*V.w;
+      const y=V.y+(y0+y1)/2/DRONE_R*V.h;
+      if(x+w<0||x-w>W||y>H)continue;
+      l8VisualChunks.push({c,x,y,w,h,floor:Math.min(H-4,Math.max(ground,y+h/2)),
+        vx:(Math.random()-.5)*110,vy:-10+Math.random()*60,
+        rot:0,vr:(Math.random()-.5)*2.4,age:0,broken:false,landed:false});
+    }
+    while(l8VisualChunks.length>48)l8VisualChunks.shift();
+    for(const i of changed){
+      const b=D.bricks[i];V.state[i]=0;
+      for(const c of V.layers)c.getContext('2d').clearRect(b.ix*lp,b.iy*lp,lp,lp);
+    }
+    if(collapse){
+      for(const c of V.layers)c.getContext('2d').clearRect(0,0,c.width,c.height);
+    }
+    return V;
+  }
+
+  const L10_DRONE_LIGHTS=[
+    [[.261,.675],[.721,.675],[.498,.689]],
+    [[.246,.625],[.652,.752],[.575,.555]],
+    [[.754,.625],[.348,.752],[.425,.555]]
+  ];
+  function l10DroneLampPoints(){
+    const out=[];
+    if(!isL10Drones())return out;
+    for(const D of wd.drones){
+      if(D.collapsed||!D.visible)continue;
+      const V=l10DroneHDSync(D);
+      if(!V)continue;
+      const f=D.active||0;
+      L10_DRONE_LIGHTS[f].forEach((p,i)=>{
+        const key=f+':'+i;
+        if(!(key in V.bindings)){
+          let best=null,bd=Infinity;
+          for(const b of D.bricks){
+            if(!D.vis[f][b.key])continue;
+            const dx=(b.ix+.5)/DRONE_C-p[0],dy=(b.iy+.5)/DRONE_R-p[1];
+            const d=dx*dx+dy*dy;
+            if(d<bd){bd=d;best=b;}
+          }
+          V.bindings[key]=best;
+        }
+        const b=V.bindings[key];
+        out.push({x:D.originX+p[0]*D.mechW,y:D.originY+p[1]*D.mechH,
+          r:Math.max(3,D.mechW*.055),color:i===2?'60,190,255':'255,190,55',
+          dark:!b||!b.alive||!!b.falling||!!b.settled});
+      });
+    }
+    return out;
+  }
+
   function wdLampPoints() {
     if(!level().warden || !level().wardenHD || !wd) return [];
     const out=[];
@@ -17192,7 +17344,8 @@
       if(!(key in wd.lampBindings)){
         let best=null,bd=Infinity;
         const ix=Math.floor(u*WD_C),iy=Math.floor(v*WD_R);
-        for(let y=iy-2;y<=iy+2;y++)for(let x=ix-2;x<=ix+2;x++){
+        const search=level().boiler && i>=2 ? 4 : 2;
+        for(let y=iy-2;y<=iy+2+(search-2);y++)for(let x=ix-2;x<=ix+2;x++){
           if(x<0||y<0||x>=WD_C||y>=WD_R)continue;
           const k=y*WD_C+x,id=wd.idByKey?wd.idByKey[k]:-1;
           if(id>=0&&wd.vis[f][k]){
@@ -17277,7 +17430,7 @@
   // Shared foreground silhouette for every level and every robot renderer.
   function drawRobotOccluders() {
     if (level().warden) {
-      if (isL10Drones()) drawL10Drones();
+      if (isL10Drones()) drawL10Drones(true);
       else if (wd && wd.visible && !wd.collapsed && wd.layers) {
         ctx.save();
         const alpha = level().wardenHD && wd.alpha > 0 ? 1 : wd.alpha;

@@ -125,7 +125,15 @@ const HOOK = String.raw`window.OP={
        ctx=m;
        if(kind==='debris')hdDrawChunks();
        else if(level().warden && wd && wd.layers){
-         if(typeof isL10Drones==='function' && isL10Drones())drawL10Drones();
+         if(typeof isL10Drones==='function' && isL10Drones()){
+           if(level().wardenHD){
+             for(const D of wd.drones){
+               if(D.collapsed||!D.visible)continue;
+               const V=l10DroneHDSync(D);
+               if(V)m.drawImage(V.layers[D.active],D.originX,D.originY,D.mechW,D.mechH);
+             }
+           }else drawL10Drones();
+         }
          else {
            const cv=(wd.hd&&wd.hd.layers[wd.cur])||wd.layers[wd.cur];
            if(cv)m.drawImage(cv,originX,originY,wd.mechW,wd.mechH);
