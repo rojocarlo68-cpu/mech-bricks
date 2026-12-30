@@ -321,7 +321,7 @@
     { id: 'heart', name: 'Corazón de vida', desc: '+1 vida al usar', icon: '❤️', price: 2080 },
     { id: 'laser', name: 'Pistola láser', desc: 'Cañones duales · 7s · disparos azules', icon: '🔫', price: 5120 },
     { id: 'shield', name: 'Escudo', desc: 'Bloquea el próximo daño', icon: '🛡️', price: 2100 },
-    { id: 'bomb', name: 'Bomba', desc: 'Arma y dispara desde el botón arriba', icon: '💣', price: 2090 },
+    { id: 'bomb', name: 'Bomba', desc: 'Explota 2 s después de separarse de la bola', icon: '', img: 'bomb-player-small.png', price: 2090 },
     { id: 'paddle', name: 'Paleta grande', desc: 'Paleta +35% por 20s', icon: '📏', price: 2110 },
     { id: 'paddlexr12', name: 'Paleta XR-12', desc: 'Skin 3D · estela turquesa', icon: '🔷', img: 'shop-paddlexr12.png', price: 5490, minLevel: 1, paddleSkin: true },
     { id: 'ballskin', name: 'Bola grabada', desc: 'Skin de bola · dureza +10%', icon: '🪩', price: 27799, minLevel: 3, img: 'ball-skin.png', ballPower: 1.1 },
@@ -9903,7 +9903,9 @@
     ballDepthScale(y) { return get3DBallDepthScale({ y: y != null ? y : ball.y, r: ball.r }); },
     bombDepthScale(y, x) { return depthScaleAtY(y, x); },
     bombExplosionDepthScale(y, x) { return bombExplosionDepthScale(y, x); },
-    playerBomb() { const b = playerBomb; return b ? { x: b.x, y: b.y, vx: b.vx, vy: b.vy, r: b.r, phase: b.phase, alive: b.alive, ds: depthScaleAtY(b.y, b.x, b.r) } : null; },
+    playerBomb() { const b = playerBomb; return b ? { x: b.x, y: b.y, vx: b.vx, vy: b.vy, r: b.r, phase: b.phase, alive: b.alive, t: b.t, fuse: b.fuse, l8Ghost: b.l8Ghost, ds: depthScaleAtY(b.y, b.x, b.r) } : null; },
+    bombControl() { return { stock: bombStock(), charging: !!bombHold, phase: level().queenBoss ? l8Phase + ':' + l8TorsoStage : null, explosions: bombExplosions.length }; },
+    bombLoseLife() { loseLife(); },
     bombExplosions() { return bombExplosions.map((fx) => ({ x: fx.x, y: fx.y, r: fx.r, t: fx.t, ds: fx.ds })); },
     setPlayerBomb(x, y, vx, vy) { playerBomb = { x, y, vx: vx || 0, vy: vy || 0, r: Math.max((ball && ball.r) ? ball.r * 1.15 : 8, 8), phase: 'fuse', t: 0, alive: true, l8Ghost: false }; launched = true; return true; },
     saState() {
@@ -13489,10 +13491,12 @@
   }
 
   function setBombButton(on) {
-    const btn = document.getElementById('btnBomb');
-    if (!btn) return;
-    btn.classList.toggle('show', !!on);
-    btn.setAttribute('aria-hidden', on ? 'false' : 'true');
+    const el = document.getElementById('bombIndicator');
+    if (!el) return;
+    const count = on ? bombStock() : 0;
+    el.hidden = count <= 0;
+    const n = document.getElementById('bombIndicatorCount');
+    if (n) n.textContent = String(count);
   }
 
   function playerBombHitsStructureBrick(b) {
@@ -13605,108 +13609,39 @@
     return hit;
   }
 
-  function updatePlayerBomb(dt) {
-    if (!playerBomb || !playerBomb.alive) return;
-    const b = playerBomb;
-    b.t += dt;
-    b.x += b.vx * dt * 60;
-    b.y += b.vy * dt * 60;
-    b.vy += 0.12 * dt * 60;
-
-    if (b.x - b.r < 0) { b.x = b.r; b.vx = Math.abs(b.vx); }
-    if (b.x + b.r > W) { b.x = W - b.r; b.vx = -Math.abs(b.vx); }
-    if (b.y - b.r < 0) { b.y = b.r; b.vy = Math.abs(b.vy); }
-
-    // L8 ghost (manos/cabeza/torso): solo vuela y detona por tiempo/altura — CERO hit-test de ladrillos
-    if (b.l8Ghost) {
-      // Min flight before height detonate so bomb is visible; hands detonate a bit later
-      const detonateT = (l8Phase === 'hands') ? 0.7 : 0.6;
-      const heightOk = b.t >= 0.28 && b.y < H * 0.36;
-      if (b.t >= detonateT || heightOk) {
-        const bx = b.x, by = b.y;
-        const R = (typeof EXPLODE_R === 'number' ? EXPLODE_R : 40) * 2;
-        b.alive = false;
-        playerBomb = null;
-        if (level().queenBoss && l8Phase === 'torso') {
-          detonateL8BossBombLight(bx, by, R);
-        } else {
-          // hands / head (y cualquier ghost no-torso)
-          detonateL8BossBombLight(bx, by, R);
-        }
-      }
-      return;
-    }
-
-    // Rebote en la paleta
-    if (
-      paddle &&
-      b.vy > 0 &&
-      b.y + b.r >= paddle.y &&
-      b.y - b.r <= paddle.y + paddle.h &&
-      b.x >= paddle.x - 4 &&
-      b.x <= paddle.x + paddle.w + 4
-    ) {
-      b.y = paddle.y - b.r - 0.5;
-      const hit = (b.x - (paddle.x + paddle.w / 2)) / (paddle.w / 2);
-      const ang = -Math.PI / 2 + Math.max(-1, Math.min(1, hit)) * 0.95;
-      const cur = Math.hypot(b.vx, b.vy) || (ball && ball.speed) || 4;
-      const sp = cur * 1.05;
-      b.vx = Math.cos(ang) * sp;
-      b.vy = Math.sin(ang) * sp;
-    }
-
-    if (playerBombHitsStructureBrick(b)) {
-      const bx = b.x, by = b.y;
-      const R = EXPLODE_R * 2.05;
-      if (level().queenBoss && l8Phase === 'torso') {
-        detonateL8BossBombLight(bx, by, R);
-      } else if (level().queenBoss && (l8Phase === 'hands' || l8Phase === 'head')) {
-        detonateL8BossBombLight(bx, by, R);
-      } else {
-        spawnShopBombBlast(bx, by);
-        flingBricksFromBlast(bx, by, R);
-        explodeAt(bx, by, R, 1);
-        bumpCam(6);
-      }
-      b.alive = false;
-      playerBomb = null;
-      return;
-    }
-
-    if (b.phase === 'fuse' && b.t >= 3) {
-      b.phase = 'armed';
-      b.t = 0;
-    }
-    if (b.y - b.r > H + 40) {
-      b.alive = false;
-      playerBomb = null;
-    }
-  }
+  function updatePlayerBomb(dt) { updateTimedPlayerBomb(dt); }
 
   function drawPlayerBomb() {
     if (!playerBomb || !playerBomb.alive) return;
     const b = playerBomb;
-    const img = b.phase === 'armed'
-      ? (bombPlayerArmedImg || bombPlayerImg || bombArmedImg)
-      : (bombPlayerImg || bombImg);
-    // L9/L10: se encoge con la distancia igual que la bola (1.0 en niveles 1–8)
+    const img = bombPlayerImg || bombImg;
+    // L9/L10: misma escala de profundidad que antes
     const ds = depthScaleAtY(b.y, b.x, b.r);
-    const size = b.r * (b.phase === 'armed' ? 3.4 : 3.0) * ds;
-    if (img) {
-      ctx.save();
-      // shadowBlur congela móviles; nunca en L8 / ghost
-      if (b.phase === 'armed' && !b.l8Ghost) {
-        ctx.shadowColor = 'rgba(255,80,20,0.95)';
-        ctx.shadowBlur = 14 * ds;
+    const size = b.r * 3.0 * ds;
+    ctx.save();
+    if (b.timed) {
+      const f = b.fuse || 0;
+      const cycles = 1.5 * f + 1.6 * f * f;
+      const on = (cycles % 1) < 0.55;
+      ctx.strokeStyle = on ? 'rgba(255,92,55,.95)' : 'rgba(255,190,80,.28)';
+      ctx.lineWidth = on ? 2.2 : 1.2;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, Math.max(5, size * .59), 0, Math.PI * 2);
+      ctx.stroke();
+      if (on) {
+        ctx.fillStyle = 'rgba(255,80,40,.22)';
+        ctx.fill();
       }
+    }
+    if (img) {
       ctx.drawImage(img, b.x - size / 2, b.y - size / 2, size, size);
-      ctx.restore();
     } else {
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.r * 1.2 * ds, 0, Math.PI * 2);
-      ctx.fillStyle = b.phase === 'armed' ? '#ff4d00' : '#222';
+      ctx.fillStyle = '#222';
       ctx.fill();
     }
+    ctx.restore();
   }
 
   function drawBombs() {
@@ -15009,6 +14944,7 @@
     drawBombExplosions();
     drawLaserBeams();
     drawPaddle();
+    drawBombFeedback();
     drawBallAirTrail();
     drawBall();
     if (level().warden) {
@@ -15071,6 +15007,7 @@
       dt = 0; // freeze sim briefly
     }
     update(dt);
+    updateBombHold();
     if (!paused) {
       camShake = Math.max(0, camShake - dt * 6.5);
       updateDamageFX(dt || 0.016);
@@ -15097,6 +15034,7 @@
     e.preventDefault();
     try { unlockAudio(); } catch (_) {}
     if (paused) return;
+    const wasLaunched = launched;
     const p = pointerPos(e);
     pointerDragging = true;
     pointerX = p.x;
@@ -15132,6 +15070,7 @@
     } else {
       applyPaddleFromPointer();
     }
+    bombPointerDown(e, p, wasLaunched);
   }
   /** Ratón de escritorio (no touch / pen / eventos touch*). */
   function isMousePointer(e) {
@@ -15393,8 +15332,7 @@
     return Promise.all([
       load('bomb.png', (i) => { bombImg = i; }),
       load('bomb-armed.png', (i) => { bombArmedImg = i; }),
-      load('bomb-player.png', (i) => { bombPlayerImg = i; }),
-      load('bomb-player-armed.png', (i) => { bombPlayerArmedImg = i; }),
+      load('bomb-player-small.png', (i) => { bombPlayerImg = i; }),
       new Promise((resolve) => {
         const img = new Image();
         img.onload = () => { bombExplosionSheet = img; resolve(); };
@@ -15649,6 +15587,7 @@
     if (el && el.id === 'shopOverlay' && !on) {
       try { shopSaveScroll(); shopRemember(); stopShopPreview(); } catch (_) {}
     }
+    if (on && el && typeof bombHold !== 'undefined') bombHold = null;
     el.classList.toggle('show', on);
     el.setAttribute('aria-hidden', on ? 'false' : 'true');
   }
@@ -16274,7 +16213,7 @@
       const it = SHOP.find((s) => s.id === id);
       if (!it) return '';
       const iconHtml = it.img
-        ? `<div class="icon"><img src="${it.img}" alt="" style="width:36px;height:36px;object-fit:contain;border-radius:${it.paddleSkin ? '0' : '50%'}"></div>`
+        ? `<div class="icon"><img src="${it.img}" alt="" style="width:36px;height:36px;object-fit:contain;border-radius:${it.ballPower != null ? '50%' : '0'}"></div>`
         : `<div class="icon">${it.icon}</div>`;
       return `<div class="pack-item">
         ${iconHtml}
@@ -16323,12 +16262,15 @@
       hint.innerHTML = '<strong>📏 Paleta grande</strong><span>20 segundos</span>';
       // power bar via updateAddictionHud
     } else if (id === 'bomb') {
-      playerBombArmed = true;
+      playerBombArmed = bombStock() + 1;
       setBombButton(true);
       closeAllMenus();
       setPauseBtn(false);
       hint.classList.add('show');
-      hint.innerHTML = '<strong>💣 Bomba lista</strong><span>Bomba lista · toca el botón arriba</span>';
+      hint.innerHTML = '<strong><img src="bomb-player-small.png" alt="" style="width:24px;height:24px;object-fit:contain;vertical-align:middle"> Bomba lista</strong><span>' +
+        (window.matchMedia('(pointer: coarse)').matches
+          ? 'Mantén presionada la paleta 1 s para lanzarla'
+          : 'Clic izquierdo o tecla B para lanzarla') + '</span>';
     } else if (id === 'laser') {
       const keepL = !!launched;
       const kvx = ball ? ball.vx : 0, kvy = ball ? ball.vy : 0;
@@ -16910,6 +16852,7 @@
         activeBallSkin,
         activePaddleSkin,
         shieldCharges,
+        playerBombArmed: bombStock(),
         laserCannonsActive: !!laserCannonsActive,
         laserExpireAt: laserCannonsActive ? (laserExpireAt || 0) : 0,
         crackIntensity,
@@ -16972,6 +16915,9 @@
       activePaddleSkin = (data.activePaddleSkin === 'paddlexr12') ? 'paddlexr12' : 'classic';
       if (activePaddleSkin === 'paddlexr12') markSkinOwned('paddlexr12');
       shieldCharges = Math.max(0, data.shieldCharges | 0);
+      const savedBombs = Math.max(0, Number(data.playerBombArmed) | 0);
+      playerBombArmed = savedBombs || false;
+      setBombButton(!!playerBombArmed);
       if (typeof syncDamageFxFromLives === 'function') syncDamageFxFromLives();
       if (ball && baseBallR) ball.r = baseBallR * ballRadiusMult();
       if (data.laserCannonsActive && typeof startLaserCannons === 'function') {
@@ -17107,109 +17053,216 @@
     });
   }
 
-  function firePlayerBomb() {
-    if (!playerBombArmed || gameOver || won || outro || l6Transit) return false;
-    // Clear stuck / expired bombs so the button works again
-    if (playerBomb) {
-      const pb = playerBomb;
-      const spd = Math.abs(pb.vx || 0) + Math.abs(pb.vy || 0);
-      const off =
-        pb.y - (pb.r || 0) > H + 40 ||
-        pb.y + (pb.r || 0) < -40 ||
-        pb.x + (pb.r || 0) < -40 ||
-        pb.x - (pb.r || 0) > W + 40;
-      if (
-        !pb.alive ||
-        off ||
-        (pb.l8Ghost && pb.t > 0.8) ||
-        (spd < 0.01 && pb.t > 0.05)
-      ) {
-        playerBomb = null;
-      }
-    }
-    if (playerBomb) {
-      hint.classList.add('show');
-      hint.innerHTML = '<strong>💣 Espera la bomba…</strong><span>Aún en vuelo</span>';
-      clearTimeout(window.__hintHide);
-      window.__hintHide = setTimeout(() => {
-        if (!paused && !gameOver) hint.classList.remove('show');
-      }, 900);
-      return false;
-    }
-    if (!ball && !paddle) return false;
+  // —— Controles y aviso de la bomba del jugador ——
+  let bombHold = null;
+  let bombPulseStart = -1;
+  const BOMB_SEPARATION = 0.25;
+  const BOMB_FUSE = 2;
 
-    let x, y, vx, vy;
-    if (level().queenBoss && paddle) {
-      // L8 queen: always launch from paddle upward (never inherit ball pos/vel)
-      x = paddle.x + paddle.w / 2;
-      y = paddle.y - 12;
-      vx = (Math.random() - 0.5) * 0.9;
-      vy = -5.4 - Math.random() * 0.6; // ≈ -5 … -6
-    } else {
-      x = ball ? ball.x : (paddle.x + paddle.w / 2);
-      y = ball ? ball.y : paddle.y;
-      vx = 0;
-      vy = -4.2;
-      if (launched && ball) {
-        const sp = Math.hypot(ball.vx, ball.vy) || ball.speed || 4;
-        if (sp > 0.35) {
-          const ang = Math.atan2(ball.vy, ball.vx);
-          const speed = Math.max(2.2, sp * 0.5);
-          vx = Math.cos(ang) * speed;
-          vy = Math.sin(ang) * speed;
-          // Prefer upward-ish shot if ball is nearly horizontal toward paddle
-          if (vy > -0.6) vy = Math.min(vy, -2.4);
-        } else {
-          vx = (Math.random() - 0.5) * 0.8;
-          vy = -4.2;
-          x = ball.x; y = ball.y;
-        }
-      } else if (paddle) {
-        // Antes de servir: dispara hacia arriba desde la paleta
-        x = paddle.x + paddle.w / 2;
-        y = paddle.y - 10;
-        vx = (Math.random() - 0.5) * 0.6;
-        vy = -4.6;
-      }
-    }
+  function bombStock() { return playerBombArmed ? Number(playerBombArmed) : 0; }
 
-    const l8BossGhost = !!(level().queenBoss && (l8Phase === 'hands' || l8Phase === 'head' || l8Phase === 'torso'));
-    const l8TorsoBomb = !!(level().queenBoss && l8Phase === 'torso');
-    playerBomb = {
-      x, y, vx, vy,
-      r: Math.max((ball && ball.r) ? ball.r * 1.15 : 8, 8),
-      phase: 'fuse',
-      t: 0,
-      alive: true,
-      // Fantasma L8: no hit-test contra miles de ladrillos (congelaba al 2º bomb en manos)
-      l8Ghost: l8BossGhost,
-    };
-    playerBombArmed = false;
-    setBombButton(false);
-    hint.classList.add('show');
-    hint.innerHTML = l8TorsoBomb
-      ? '<strong>💣 Bomba</strong><span>Detona en el núcleo…</span>'
-      : (l8BossGhost
-        ? '<strong>💣 Bomba</strong><span>Detona cerca del objetivo…</span>'
-        : '<strong>💣 Bomba en camino</strong><span>Explota al tocar un ladrillo</span>');
-    clearTimeout(window.__hintHide);
-    window.__hintHide = setTimeout(() => {
-      if (!paused && !gameOver) hint.classList.remove('show');
-    }, 1400);
+  function canLaunchPlayerBomb() {
+    if (!running || !launched || paused || gameOver || won || outro || l6Transit || titleActive || softFailVisible) return false;
+    if (!playerBombArmed || !ball || window.__gotoNext) return false;
+    if (playerBomb && playerBomb.alive) return false;
+    if (level().queenBoss && (l8Intro || ['intro', 'fade', 'flash'].includes(l8Phase) || l8Fade || l8Finale || l8Skel)) return false;
+    if (document.querySelector('.overlay.show, #introOverlay.show, #titleScreen.show, #estateOverlay.show')) return false;
+    if (loading && !loading.classList.contains('hide')) return false;
     return true;
   }
 
-  const btnBomb = document.getElementById('btnBomb');
-  if (btnBomb) {
-    const onBombPress = (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-      firePlayerBomb();
+  function bombPointerDown(e, p, wasLaunched) {
+    const isTouchEvent = e.type === 'touchstart';
+    if (isTouchEvent && window.PointerEvent) return;
+    if (!wasLaunched) { bombHold = null; return; }
+    if (isMousePointer(e)) {
+      if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && canLaunchPlayerBomb()) firePlayerBomb();
+      return;
+    }
+    if (bombHold) return;
+    if (!paddle || !canLaunchPlayerBomb()) return;
+    const margin = 16;
+    if (p.x < paddle.x - margin || p.x > paddle.x + paddle.w + margin ||
+        p.y < paddle.y - margin || p.y > paddle.y + paddle.h + margin) return;
+    const pt = isTouchEvent ? e.touches[0] : e;
+    bombHold = {
+      id: isTouchEvent ? pt.identifier : e.pointerId,
+      type: isTouchEvent ? 'touch' : 'pointer',
+      x: pt.clientX, y: pt.clientY,
+      start: performance.now()
     };
-    // Solo pointerdown (click duplicaba el handler en desktop)
-    btnBomb.addEventListener('pointerdown', onBombPress);
   }
 
+  function updateBombHold() {
+    if (!bombHold) return;
+    if (!canLaunchPlayerBomb()) { bombHold = null; return; }
+    if (performance.now() - bombHold.start >= 1000) {
+      bombHold = null;
+      firePlayerBomb();
+    }
+  }
+
+  window.addEventListener('pointermove', (e) => {
+    if (!bombHold || bombHold.type !== 'pointer' || e.pointerId !== bombHold.id) return;
+    if (Math.hypot(e.clientX - bombHold.x, e.clientY - bombHold.y) > 10) bombHold = null;
+  }, true);
+  const endBombHold = (e) => {
+    if (!bombHold) return;
+    if (e.type.startsWith('pointer') && bombHold.type === 'pointer') {
+      if (e.pointerId === bombHold.id) bombHold = null;
+    } else if (e.type.startsWith('touch') && (bombHold.type === 'touch' || !e.touches.length)) {
+      bombHold = null;
+    }
+  };
+  for (const ev of ['pointerup', 'pointercancel', 'touchend', 'touchcancel']) window.addEventListener(ev, endBombHold, true);
+  window.addEventListener('blur', () => { bombHold = null; });
+  canvas.addEventListener('lostpointercapture', (e) => {
+    if (bombHold && bombHold.type === 'pointer' && e.pointerId === bombHold.id) bombHold = null;
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'b' && e.key !== 'B') return;
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (canLaunchPlayerBomb()) {
+      e.preventDefault();
+      bombHold = null;
+      firePlayerBomb();
+    }
+  });
+
+  function drawBombFeedback() {
+    if (!paddle || paddleDeathAnim || titleActive) return;
+    const now = performance.now();
+    const pulse = bombPulseStart >= 0 ? (now - bombPulseStart) / 850 : -1;
+    const charging = !!bombHold && canLaunchPlayerBomb();
+    if (!charging && (pulse < 0 || pulse >= 1)) return;
+    const cx = paddle.x + paddle.w / 2;
+    const cy = paddle.y + paddle.h / 2;
+    const rx = Math.max(34, paddle.w * 0.62);
+    const ry = Math.max(20, paddle.h * 0.9);
+    ctx.save();
+    if (charging) {
+      const progress = Math.min(1, (now - bombHold.start) / 1000);
+      ctx.strokeStyle = 'rgba(80,225,255,.65)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+      const leds = 16;
+      const lit = Math.floor(progress * leds + 0.0001);
+      for (let i = 0; i < leds; i++) {
+        const a = -Math.PI / 2 + (i / leds) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(a) * rx, cy + Math.sin(a) * ry, i < lit ? 3.2 : 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = i < lit ? (progress > .75 ? '#ffd35c' : '#55eaff') : 'rgba(80,100,120,.75)';
+        ctx.fill();
+      }
+    }
+    if (pulse >= 0 && pulse < 1) {
+      const a = 1 - pulse;
+      const grow = 1 + pulse * .35;
+      ctx.globalAlpha = a;
+      ctx.strokeStyle = pulse < .18 ? '#ffffff' : '#62ecff';
+      ctx.lineWidth = 3.5 * a + 1;
+      ctx.beginPath(); ctx.ellipse(cx, cy, rx * grow, ry * grow, 0, 0, Math.PI * 2); ctx.stroke();
+      if (pulse < .22) {
+        ctx.globalAlpha = (.22 - pulse) * 2;
+        ctx.fillStyle = '#c9fbff';
+        ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = Math.min(1, a * 2.5);
+      ctx.font = '700 13px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const tw = ctx.measureText('¡Bomba lanzada!').width + 16;
+      const tx = Math.max(tw / 2 + 4, Math.min(W - tw / 2 - 4, cx));
+      let ty = cy - ry - 15;
+      if (ty < 16) ty = cy + ry + 15;
+      ty = Math.max(12, Math.min(H - 12, ty));
+      ctx.fillStyle = 'rgba(7,16,27,.82)';
+      ctx.fillRect(tx - tw / 2, ty - 11, tw, 22);
+      ctx.fillStyle = '#a5f4ff';
+      ctx.fillText('¡Bomba lanzada!', tx, ty);
+    }
+    ctx.restore();
+  }
+
+  function clampPlayerBomb(b) {
+    const ds = depthScaleAtY(b.y, b.x, b.r);
+    const m = Math.max(b.r || 8, (b.r || 8) * 1.5 * ds);
+    b.x = Math.max(m, Math.min(W - m, b.x));
+    b.y = Math.max(m, Math.min(H - m, b.y));
+  }
+
+  function updateTimedPlayerBomb(dt) {
+    if (!playerBomb || !playerBomb.alive) return;
+    const b = playerBomb;
+    if (!b.timed) {
+      b.timed = true; b.t = 0;
+      b.startX = b.x; b.startY = b.y;
+      b.anchorX = b.x; b.anchorY = b.y;
+      b.dirX = 0; b.dirY = 0;
+    }
+    b.t += dt;
+    if (b.t < BOMB_SEPARATION) {
+      const u = b.t / BOMB_SEPARATION;
+      b.x = b.startX + (b.anchorX - b.startX) * u;
+      b.y = b.startY + (b.anchorY - b.startY) * u;
+      b.fuse = 0;
+    } else {
+      b.fuse = b.t - BOMB_SEPARATION;
+      b.phase = b.fuse >= 1 ? 'armed' : 'fuse';
+      b.x = b.anchorX + b.dirX * 4 * Math.min(BOMB_FUSE, b.fuse);
+      b.y = b.anchorY + b.dirY * 4 * Math.min(BOMB_FUSE, b.fuse);
+    }
+    clampPlayerBomb(b);
+    if (b.t + 1e-9 < BOMB_SEPARATION + BOMB_FUSE) return;
+
+    const bx = b.x, by = b.y;
+    b.alive = false;
+    playerBomb = null;
+    if (b.l8Ghost) {
+      detonateL8BossBombLight(bx, by, (typeof EXPLODE_R === 'number' ? EXPLODE_R : 40) * 2);
+    } else {
+      const R = EXPLODE_R * 2.05;
+      if (level().queenBoss && (l8Phase === 'torso' || l8Phase === 'hands' || l8Phase === 'head')) {
+        detonateL8BossBombLight(bx, by, R);
+      } else {
+        spawnShopBombBlast(bx, by);
+        flingBricksFromBlast(bx, by, R);
+        explodeAt(bx, by, R, 1);
+        bumpCam(6);
+      }
+    }
+  }
+
+  function launchTimedPlayerBomb() {
+    if (!canLaunchPlayerBomb()) return false;
+    const sp = Math.hypot(ball.vx || 0, ball.vy || 0);
+    const dx = sp > 0.0001 ? -ball.vx / sp : 0;
+    const dy = sp > 0.0001 ? -ball.vy / sp : 1;
+    const r = Math.max((ball.r || 0) ? ball.r * 1.15 : 8, 8);
+    const ds = depthScaleAtY(ball.y, ball.x, r);
+    const initial = Math.max(12, ((ball.r || 8) + r) * ds * .8);
+    const separation = initial + Math.max(18, 30 * ds);
+    const l8BossGhost = !!(level().queenBoss && (l8Phase === 'hands' || l8Phase === 'head' || l8Phase === 'torso'));
+    playerBomb = {
+      x: ball.x + dx * initial, y: ball.y + dy * initial,
+      vx: 0, vy: 0, r, phase: 'fuse', t: 0, fuse: 0, alive: true,
+      l8Ghost: l8BossGhost, timed: true,
+      dirX: dx, dirY: dy,
+      startX: ball.x + dx * initial, startY: ball.y + dy * initial,
+      anchorX: ball.x + dx * separation, anchorY: ball.y + dy * separation
+    };
+    clampPlayerBomb(playerBomb);
+    const left = bombStock() - 1;
+    playerBombArmed = left > 0 ? left : false;
+    setBombButton(!!playerBombArmed);
+    bombPulseStart = performance.now();
+    playTone(520, .09, 'triangle', .035);
+    return true;
+  }
+
+  function firePlayerBomb() { return launchTimedPlayerBomb(); }
 
   /** Cinemáticas por nivel: video string o { type:'slides', manifest }. */
   const LEVEL_INTROS = {

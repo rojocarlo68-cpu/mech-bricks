@@ -160,29 +160,6 @@
     #lives { display: flex; gap: 6px; }
     .heart-wrap { width: 22px; height: 20px; position: relative; display: inline-flex; align-items: center; justify-content: center; }
     .heart-svg { width: 22px; height: 20px; display: block; overflow: visible; }
-    #btnBomb {
-      position: absolute;
-      top: max(8px, env(safe-area-inset-top));
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 30;
-      display: none;
-      pointer-events: auto;
-      background: transparent !important;
-      padding: 0 !important;
-      min-height: 0 !important;
-      border-radius: 10px;
-      line-height: 0;
-      filter: drop-shadow(0 3px 8px rgba(0,0,0,.65));
-    }
-    #btnBomb.show { display: block; }
-    #btnBomb img {
-      display: block;
-      height: 76px; /* ~1.7× pause (44px) */
-      width: auto;
-    }
-    #btnBomb:active { transform: translateX(-50%) scale(.96); opacity: .95; }
-
     #hint {
       position: absolute; left: 50%; top: 55%;
       transform: translate(-50%, -50%);
@@ -936,7 +913,16 @@
     @media (prefers-reduced-motion: reduce) {
       #shopDetail { transition: none; }
     }
-    </style>
+      #bombIndicator {
+      align-self: flex-end; display: flex; align-items: center; gap: 3px;
+      padding: 2px 8px 2px 4px; border-radius: 12px;
+      background: rgba(8,15,24,.78); border: 1px solid rgba(85,210,235,.5);
+      color: #e8f7ff; font-size: 13px; font-weight: 700;
+      pointer-events: none; touch-action: none;
+    }
+    #bombIndicator[hidden] { display: none; }
+    #bombIndicator img { width: 22px; height: 22px; object-fit: contain; }
+  </style>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet" />
@@ -970,6 +956,7 @@
       <div id="topRight">
         <div id="score"><span class="bills" aria-hidden="true">💵</span><span id="scoreVal">$0</span></div>
         <div id="lives" aria-label="Vidas"></div>
+        <div id="bombIndicator" hidden aria-label="Bombas listas"><img src="bomb-player-small.png" alt=""><span id="bombIndicatorCount">0</span></div>
       </div>
       <div id="powerBars" aria-hidden="true"></div>
       <div id="softFail" class="overlay" aria-hidden="true">
@@ -982,9 +969,6 @@
           </div>
         </div>
       </div>
-      <button type="button" class="img-btn" id="btnBomb" aria-label="Bomba" aria-hidden="true">
-        <img id="btnBombImg" src="btn-bomb.png" alt="Bomba" />
-      </button>
       <div id="loading">Armando el campo…</div>
       <div id="hint"><strong>Desliza la paleta en todas direcciones</strong><span>Toca para lanzar la bola</span></div>
       <div id="saveToast" role="status" aria-live="polite"></div>
@@ -1162,7 +1146,7 @@
       <div id="estateTray" aria-label="Catalogo de terreno"></div>
     </div>
   </div>
-  <script src="game.js?v=133"></script>
+  <script src="game.js?v=134"></script>
   <script src="estate.js?v=2"></script>
 </body>
 </html>
