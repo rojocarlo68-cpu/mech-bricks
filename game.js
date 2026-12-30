@@ -1,7 +1,7 @@
 /* Mecharoid — ladrillos con soporte + gravedad realista, bombas, polvo */
 (() => {
   const canvas = document.getElementById('c');
-  let ctx = canvas.getContext('2d');
+  let ctx = canvas.getContext('2d'); const mainCanvasContext = ctx;
   const stage = document.getElementById('stage');
   const loading = document.getElementById('loading');
   const hint = document.getElementById('hint');
@@ -6897,7 +6897,7 @@
       ctx.translate(d.x + d.w / 2, d.y + d.h / 2);
       ctx.rotate(d.rot);
       ctx.fillStyle = `rgb(${d.r},${d.g},${d.b})`;
-      ctx.globalAlpha = 0.88;
+      ctx.globalAlpha = 1;
       ctx.fillRect(-d.w / 2, -d.h / 2, d.w, d.h);
       // small crack highlight
       ctx.fillStyle = `rgba(40,32,28,0.45)`;
@@ -15596,6 +15596,10 @@
       finally { ctx.restore(); }
       return;
     }
+    ctx.save();
+    ctx.globalAlpha = 1;
+    if (ctx.globalCompositeOperation !== 'destination-out') ctx.globalCompositeOperation = 'source-over';
+    try {
     for (const br of bricks) {
       if (!br.alive) continue;
       if (!br.falling && !br.settled) continue;
@@ -15617,6 +15621,7 @@
       }
       ctx.fillRect(br.x - 0.3, br.y - 0.3, br.w + 0.6, br.h + 0.6);
     }
+    } finally { ctx.restore(); }
   }
 
   function drawParticles() {
@@ -15879,26 +15884,58 @@
   }
 
   function drawStructureLayer() {
-    if (hdEnabled()) {
-      ctx.save();
-      ctx.globalAlpha = 1;
-      if (ctx.globalCompositeOperation !== 'destination-out') ctx.globalCompositeOperation = 'source-over';
-      try { drawOneBrickLayer(hdLayerForActive()); }
-      finally { ctx.restore(); }
-      return;
-    }
-    if (level().dualLayer && (brickLayerLower || brickLayerUpper)) {
-      // Lower first, upper on top — same transform
-      drawOneBrickLayer(brickLayerLower);
-      drawOneBrickLayer(brickLayerUpper);
-      return;
-    }
-    drawOneBrickLayer(brickLayer);
+    ctx.save();
+    ctx.globalAlpha = 1;
+    if (ctx.globalCompositeOperation !== 'destination-out') ctx.globalCompositeOperation = 'source-over';
+    try {
+      if (hdEnabled()) drawOneBrickLayer(hdLayerForActive());
+      else {
+        // Seal small antialiased seams between adjacent legacy bricks.
+        // Masking passes need only one draw.
+        const passes = ctx.globalCompositeOperation === 'destination-out' || ctx !== mainCanvasContext ? 1 : 2;
+        const layers = level().dualLayer && (brickLayerLower || brickLayerUpper)
+          ? [brickLayerLower, brickLayerUpper] : [brickLayer];
+        for (const layer of layers) {
+          for (let pass = 0; pass < passes; pass++) drawOneBrickLayer(layer);
+        }
+      }
+    } finally { ctx.restore(); }
   }
 
+  // Shared foreground silhouette for every level and every robot renderer.
+  function drawRobotOccluders() {
+    if (level().warden) {
+      if (isL10Drones()) drawL10Drones();
+      else if (wd && wd.visible && !wd.collapsed && wd.layers) {
+        ctx.save();
+        const alpha = wd.alpha;
+        if (wd.blend) {
+          const t = wdSmooth(wd.blend.t);
+          wardenDrawLayer(wd.blend.from, alpha, 0);
+          wardenDrawLayer(wd.blend.to, alpha * t, 0);
+        } else wardenDrawLayer(wd.cur, alpha, 0);
+        ctx.restore();
+      }
+      drawLooseBricks();
+      return;
+    }
+    if (level().queenBoss) {
+      const q = l8QueenDrawParams();
+      if (q) {
+        const pair = l8QueenImagesFor(q.angle, !!q.torso);
+        if (pair.outer) drawL8QueenSpriteAt(q, pair.outer, pair.under, 1);
+      }
+    }
+    if (structures.length) eachStructure(() => { drawStructureLayer(); drawLooseBricks(); });
+    else {
+      if (!level().queenBoss) drawStructureLayer();
+      if (!level().queenBoss || bricks.length) drawLooseBricks();
+    }
+    if (level().queenBoss) drawL8Debris();
+  }
 
   function nightActive() {
-    return nightMode && !!level().nightBg && !!level().hdBricks;
+    return nightMode && !!level().nightBg && !!(level().hdBricks || level().nightEnabled);
   }
 
   function nightEnsureSprites() {
@@ -16132,12 +16169,7 @@
       lc.save();
       lc.setTransform(cw / w, 0, 0, ch / h, -x * cw / w, -y * ch / h);
       lc.globalCompositeOperation = 'destination-out';
-      if (structures.length) {
-        eachStructure(() => { drawStructureLayer(); drawLooseBricks(); });
-      } else {
-        drawStructureLayer();
-        drawLooseBricks();
-      }
+      drawRobotOccluders();
       lc.globalCompositeOperation = 'destination-out';
       lc.fillStyle = '#000';
       for (const o of bombs) {
@@ -16450,7 +16482,6 @@
   let nightProtectMask = null;
   let nightProtectReveal = null;
   function nightRevealMaskedBackground(dc, pad, dw, dh) {
-    if (!hdEnabled()) { nightRevealBackgroundLights(dc); return; }
     const w = dc.canvas.width, h = dc.canvas.height;
     if (!nightProtectMask) {
       nightProtectMask = document.createElement('canvas');
@@ -16469,8 +16500,7 @@
     const main = ctx;
     try {
       ctx = m;
-      if (structures.length) eachStructure(() => { drawStructureLayer(); drawLooseBricks(); });
-      else { drawStructureLayer(); drawLooseBricks(); }
+      drawRobotOccluders();
     } finally { ctx = main; }
 
     const r = nightProtectReveal.getContext('2d');
