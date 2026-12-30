@@ -44,10 +44,15 @@
       paddleScale: 1.0, groundFrac: 0.93, dodge: false,
     },
     {
-      id: 2, name: 'Nivel 2', mech: 'mech-level2.png', bg: 'bg-level2.jpg', nightBg: 'bg-level2-night.webp?v=138',
+      id: 2, name: 'Nivel 2', mech: 'mech-level2.png', bg: 'bg-level2.jpg', nightBg: 'bg-level2-night.webp?v=140',
       spriteAnim: true,
       hdBricks: true, electrical: true,
       nightBgFrame: { zoom: 1.02, x: 0.10, y: 0 }, nightBgReveal: 0.16,
+      nightSceneryLight: {
+        bounds: [.18, .64, .86, .87],
+        leds: [[242.3 / 720, 896.1 / 1280, -.004], [422.0 / 720, 892.5 / 1280, -.001]],
+        color: '190,220,255'
+      },
       nightEye: { cells: [32, 6, 32, 6], trackPoses: true, pos: [[536.5, 103.5], [499.0, 123.7], [519.5, 108.5], [506.6, 142.0]], virtual: true, color: '255,95,125', rx: 7, ry: 7, glowRadius: 8 },
       animFrames: [
         { src: 'mech-level2.png?v=109',        offsetX: 216 },
@@ -839,41 +844,125 @@
     // Slow warning pulse, roughly once every 1.4 seconds.
     return 0.5 + 0.5 * Math.sin(performance.now() * 0.0045 + i * 0.7);
   }
+  // Centers measured in the actual sprite pixels, as fractions of image size.
+  const BOMB_BULB = { x: 34.16 / 190, y: 137.74 / 256 };
+  const BOMB_ARMED_BULB = { x: 38.15 / 172, y: 131.98 / 256 };
+
+  function enemyBombImage(b) {
+    return b.reflected === true ? (bombArmedImg || bombImg) : bombImg;
+  }
+  function enemyBombGeometry(b) {
+    const ds = depthScaleAtY(b.y, b.x, b.r);
+    const size = (b.r || 8) * 2.6 * ds;
+    const armed = b.reflected === true && !!bombArmedImg;
+    const bulb = armed ? BOMB_ARMED_BULB : BOMB_BULB;
+    const left = b.x - size / 2, top = b.y - size / 2;
+    if (typeof b.reflected !== 'boolean') return { size, ds, left, top, x: b.x, y: b.y, k: ds };
+    return { size, ds, left, top, x: left + bulb.x * size, y: top + bulb.y * size, k: size / 25.48 };
+  }
+
+  function nightBombGlow(name, color) {
+    elecEnsureSprites();
+    if (!elecSprites[name]) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, 'rgba(' + color + ',1)');
+      gr.addColorStop(.22, 'rgba(' + color + ',.55)');
+      gr.addColorStop(.55, 'rgba(' + color + ',.16)');
+      gr.addColorStop(1, 'rgba(' + color + ',0)');
+      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+      elecSprites[name] = c;
+    }
+    return name;
+  }
+
+  // Pre-rendered emission from the armed bomb's bulb and hot cracks.
+  let armedEmission = null;
+  function nightArmedEmission() {
+    if (!bombArmedImg) return null;
+    if (armedEmission && armedEmission.img === bombArmedImg) return armedEmission;
+    try {
+      const w = bombArmedImg.naturalWidth || bombArmedImg.width;
+      const h = bombArmedImg.naturalHeight || bombArmedImg.height;
+      const src = document.createElement('canvas');
+      src.width = src.height = 192;
+      const g = src.getContext('2d');
+      g.drawImage(bombArmedImg, 0, 0, 192, 192);
+      const im = g.getImageData(0, 0, 192, 192);
+      const d = im.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const hot = Math.max(0, Math.min(1, (d[i] - 135) / 100));
+        const orange = Math.max(0, Math.min(1, (d[i] - d[i + 2] - 25) / 100));
+        d[i] = 255;
+        d[i + 1] = Math.min(190, Math.max(90, d[i + 1]));
+        d[i + 2] = Math.min(90, d[i + 2]);
+        d[i + 3] = Math.round(d[i + 3] * hot * orange);
+      }
+      g.putImageData(im, 0, 0);
+      const pad = 36;
+      const c = document.createElement('canvas');
+      c.width = c.height = 192 + pad * 2;
+      const out = c.getContext('2d');
+      out.shadowColor = 'rgba(255,125,25,0.95)';
+      out.shadowBlur = 14;
+      out.drawImage(src, pad, pad);
+      out.shadowBlur = 0;
+      out.globalCompositeOperation = 'lighter';
+      out.drawImage(src, pad, pad);
+      armedEmission = { img: bombArmedImg, canvas: c, pad: pad / 192 };
+    } catch (_) {
+      armedEmission = { img: bombArmedImg, canvas: null, pad: 0 };
+    }
+    return armedEmission;
+  }
+
   function nightEnemyLights(dc) {
     const list = nightCollectEnemyWarnings();
     for (let i = 0; i < list.length; i++) {
       const b = list[i], p = nightEnemyPulse(i);
-      nightPunch(dc, b.x, b.y, 58 + 16 * p, 0.45 + 0.15 * p);
+      const q = enemyBombGeometry(b);
+      if (b.reflected === true) {
+        nightPunch(dc, q.x, q.y, (58 + 6 * p) * q.k, 0.64 + 0.08 * p);
+        const cx = q.left + .53 * q.size, cy = q.top + .48 * q.size;
+        nightPunch(dc, cx, cy, (48 + 5 * p) * q.k, 0.48 + 0.06 * p);
+      } else {
+        nightPunch(dc, q.x, q.y, (25 + 5 * p) * q.k, 0.32 + 0.13 * p);
+      }
     }
   }
   function nightEnemyOverlay() {
     if (!nightEnemyWarnings.length) return;
     elecEnsureSprites();
-    if (!elecSprites.warning) {
-      const c = document.createElement('canvas');
-      c.width = c.height = 64;
-      const g = c.getContext('2d');
-      const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-      gr.addColorStop(0, 'rgba(255,35,25,.95)');
-      gr.addColorStop(.25, 'rgba(255,20,15,.65)');
-      gr.addColorStop(.6, 'rgba(255,10,10,.22)');
-      gr.addColorStop(1, 'rgba(255,0,0,0)');
-      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-      elecSprites.warning = c;
-    }
+    nightBombGlow('warning', '255,30,20');
+    nightBombGlow('armedFire', '255,135,30');
     ctx.save();
     for (let i = 0; i < nightEnemyWarnings.length; i++) {
       const b = nightEnemyWarnings[i], p = nightEnemyPulse(i);
-      ctx.globalCompositeOperation = 'lighter';
-      elecGlow('warning', b.x, b.y, 58 + 16 * p, 0.40 + 0.18 * p);
-      ctx.globalCompositeOperation = 'source-over';
-      const img = b.reflected === true ? (bombArmedImg || bombImg) : bombImg;
+      const q = enemyBombGeometry(b);
+      const img = enemyBombImage(b);
       if (typeof b.reflected === 'boolean' && img) {
-        const size = (b.r || 8) * 2.6 * depthScaleAtY(b.y, b.x, b.r);
-        ctx.drawImage(img, b.x - size / 2, b.y - size / 2, size, size);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
+        ctx.drawImage(img, q.left, q.top, q.size, q.size);
       }
       ctx.globalCompositeOperation = 'lighter';
-      elecGlow('warning', b.x, b.y, 17 + 4 * p, 0.72 + 0.25 * p);
+      if (b.reflected === true) {
+        const em = nightArmedEmission();
+        if (em && em.canvas) {
+          ctx.globalAlpha = .78 + .12 * p;
+          const pad = em.pad * q.size;
+          ctx.drawImage(em.canvas, q.left - pad, q.top - pad, q.size + pad * 2, q.size + pad * 2);
+        }
+        elecGlow('armedFire', q.x, q.y, q.size * (.30 + .04 * p), .68 + .12 * p);
+      } else {
+        // A small red light confined to the lamp and its immediate surroundings.
+        ctx.globalCompositeOperation = 'source-over';
+        elecGlow('warning', q.x, q.y, q.size * .065, .62 + .28 * p);
+        ctx.globalCompositeOperation = 'lighter';
+        elecGlow('warning', q.x, q.y, q.size * (.17 + .04 * p), .55 + .20 * p);
+      }
     }
     ctx.restore();
   }
@@ -14379,6 +14468,33 @@
     ctx.restore();
   }
 
+  // Cache the armed bomb's orange shadow; rebuild only for a different sprite or size ratio.
+  const armedDayGlowCache = new Map();
+  function armedBombDayGlow(img, ds) {
+    const scale = Math.max(1, Math.min(3, dpr || 1));
+    const key = scale;
+    let entry = armedDayGlowCache.get(key);
+    if (entry && entry.img === img) return entry;
+    try {
+      // Reference CSS size of a normal bomb. The sprite and its shadow scale with depth.
+      const ref = 9.8 * 2.6;
+      const pad = 36;
+      const c = document.createElement('canvas');
+      c.width = c.height = Math.ceil((ref + pad * 2) * scale);
+      const g = c.getContext('2d');
+      // Offset the source off-canvas so only its shadow remains in the cached image.
+      const offset = c.width + 20;
+      g.shadowColor = 'rgba(255,120,30,0.85)';
+      g.shadowBlur = 18;
+      g.shadowOffsetX = offset;
+      g.shadowOffsetY = 0;
+      g.drawImage(img, pad * scale - offset, pad * scale, ref * scale, ref * scale);
+      entry = { img, canvas: c, pad, ref };
+      armedDayGlowCache.set(key, entry);
+      return entry;
+    } catch (_) { return null; }
+  }
+
   function drawBombs() {
     for (const b of bombs) {
       if (!b.alive) continue;
@@ -14389,8 +14505,8 @@
       if (img) {
         ctx.save();
         if (b.reflected) {
-          ctx.shadowColor = 'rgba(255,120,30,0.85)';
-          ctx.shadowBlur = 18 * ds;
+          const glow = armedBombDayGlow(img, ds);
+          if (glow) ctx.drawImage(glow.canvas, b.x - size / 2 - glow.pad * size / glow.ref, b.y - size / 2 - glow.pad * size / glow.ref, size + 2 * glow.pad * size / glow.ref, size + 2 * glow.pad * size / glow.ref);
         }
         ctx.drawImage(img, b.x - size / 2, b.y - size / 2, size, size);
         ctx.restore();
@@ -15730,6 +15846,118 @@
       dc.drawImage(nightBgMask, nightBgRect.dx * sc, nightBgRect.dy * sc, nightBgRect.dw * sc, nightBgRect.dh * sc);
     }
   }
+  // Static scenery lights, pre-rendered once. The robot and falling pieces mask them out.
+  let nightSceneryCache = null;
+  let nightSceneryLayer = null;
+  function drawNightSceneryLights() {
+    const cfg = level().nightSceneryLight;
+    if (!cfg || !nightBgRect || !bgImg || !bgImg.naturalWidth || !bgImg.src.includes(level().nightBg)) return;
+    const b = cfg.bounds;
+    const iw = bgImg.naturalWidth, ih = bgImg.naturalHeight;
+    if (!nightSceneryCache || nightSceneryCache.img !== bgImg || nightSceneryCache.cfg !== cfg) {
+      const x0 = b[0] * iw, y0 = b[1] * ih;
+      const w = Math.round((b[2] - b[0]) * iw), h = Math.round((b[3] - b[1]) * ih);
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const g = c.getContext('2d');
+      g.drawImage(bgImg, x0, y0, w, h, 0, 0, w, h);
+
+      // Soft mask reveals the nearby car and road in the headlight pool.
+      const mask = document.createElement('canvas');
+      mask.width = w; mask.height = h;
+      const m = mask.getContext('2d');
+      const pool = (target, x, y, rx, ry, color, alpha) => {
+        target.save();
+        target.translate((x * iw) - x0, (y * ih) - y0);
+        target.scale(rx * iw, ry * ih);
+        const gr = target.createRadialGradient(0, 0, 0, 0, 0, 1);
+        gr.addColorStop(0, 'rgba(' + color + ',' + alpha + ')');
+        gr.addColorStop(.45, 'rgba(' + color + ',' + (alpha * .48) + ')');
+        gr.addColorStop(1, 'rgba(' + color + ',0)');
+        target.fillStyle = gr;
+        target.fillRect(-1, -1, 2, 2);
+        target.restore();
+      };
+      pool(m, .48, .765, .29, .085, '255,255,255', .62);
+      for (const led of cfg.leds) pool(m, led[0], led[1], .075, .035, '255,255,255', .65);
+      g.globalCompositeOperation = 'destination-in';
+      g.drawImage(mask, 0, 0);
+
+      g.globalCompositeOperation = 'lighter';
+      pool(g, .49, .775, .28, .065, cfg.color, .23);
+      pool(g, .36, .782, .15, .035, cfg.color, .09);
+      for (const led of cfg.leds) {
+        pool(g, led[0], led[1], .045, .019, cfg.color, .25);
+        pool(g, led[0], led[1], .027, .0045, cfg.color, .65);
+      }
+      // Taper every edge so the patch never has a visible boundary.
+      g.globalCompositeOperation = 'destination-in';
+      g.fillStyle = 'rgba(0,0,0,1)';
+      g.globalCompositeOperation = 'destination-out';
+      for (const [ax, ay, bx, by, fx, fy, fw, fh] of [
+        [0,0,18,0,0,0,18,h], [w,0,w-18,0,w-18,0,18,h],
+        [0,0,0,18,0,0,w,18], [0,h,0,h-18,0,h-18,w,18]
+      ]) {
+        const gr = g.createLinearGradient(ax, ay, bx, by);
+        gr.addColorStop(0, 'rgba(0,0,0,1)');
+        gr.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gr;
+        g.fillRect(fx, fy, fw, fh);
+      }
+      nightSceneryCache = { img: bgImg, cfg, canvas: c };
+    }
+
+    const r = nightBgRect;
+    const x = r.dx + b[0] * r.dw, y = r.dy + b[1] * r.dh;
+    const w = (b[2] - b[0]) * r.dw, h = (b[3] - b[1]) * r.dh;
+    const scale = Math.min(1, dpr || 1);
+    const cw = Math.max(1, Math.ceil(w * scale)), ch = Math.max(1, Math.ceil(h * scale));
+    if (!nightSceneryLayer) nightSceneryLayer = document.createElement('canvas');
+    if (nightSceneryLayer.width !== cw || nightSceneryLayer.height !== ch) {
+      nightSceneryLayer.width = cw; nightSceneryLayer.height = ch;
+    }
+    const lc = nightSceneryLayer.getContext('2d');
+    lc.setTransform(1, 0, 0, 1, 0, 0);
+    lc.globalAlpha = 1;
+    lc.globalCompositeOperation = 'source-over';
+    lc.clearRect(0, 0, cw, ch);
+    lc.drawImage(nightSceneryCache.canvas, 0, 0, cw, ch);
+
+    const main = ctx;
+    try {
+      ctx = lc;
+      lc.save();
+      lc.setTransform(cw / w, 0, 0, ch / h, -x * cw / w, -y * ch / h);
+      lc.globalCompositeOperation = 'destination-out';
+      if (structures.length) {
+        eachStructure(() => { drawStructureLayer(); drawLooseBricks(); });
+      } else {
+        drawStructureLayer();
+        drawLooseBricks();
+      }
+      lc.globalCompositeOperation = 'destination-out';
+      lc.fillStyle = '#000';
+      for (const o of bombs) {
+        if (!o || !o.alive) continue;
+        const size = (o.r || 8) * 2.6 * depthScaleAtY(o.y, o.x, o.r);
+        const img = enemyBombImage(o);
+        if (img) lc.drawImage(img, o.x - size / 2, o.y - size / 2, size, size);
+      }
+      if (ball) {
+        lc.beginPath(); lc.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2); lc.fill();
+      }
+      if (paddle) lc.fillRect(paddle.x, paddle.y, paddle.w, paddle.h);
+      lc.restore();
+    } finally {
+      ctx = main;
+    }
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = Math.max(0, Math.min(1, NIGHT_DARK / .9));
+    ctx.drawImage(nightSceneryLayer, x, y, w, h);
+    ctx.restore();
+  }
+
   function drawNight() {
     if (!nightActive()) return;
     nightEnsureSprites();
@@ -15832,6 +16060,7 @@
     ctx.drawImage(nightDark, -pad * W / dw, -pad * H / dh, (dw + pad * 2) * W / dw, (dh + pad * 2) * H / dh);
     ctx.restore();
 
+    drawNightSceneryLights();
     // Keep the light sources themselves readable on top of the darkness.
     if (ball && nightBallImg && nightBallImg.complete && nightBallImg.naturalWidth) {
       prepareBrightNightBall();
