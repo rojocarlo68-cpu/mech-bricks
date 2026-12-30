@@ -169,7 +169,7 @@
       id: 6, name: 'Nivel 6', mech: 'mech-level6.png', bg: 'bg-level6.jpg', bgB: 'bg-level6b.jpg', bgC: 'bg-level6c.jpg',
       nightBgExtend: true,
       nightBg: 'bg-level6-night.webp?v=147', nightBgB: 'bg-level6b-night.webp?v=147', nightBgC: 'bg-level6c-night.webp?v=147',
-      hdBricks: true, electrical: true, nightBgReveal: .34,
+      hdBricks: true, electrical: true, nightBgReveal: .34, nightDark: .94, nightDarkBgReveal: .22,
       nightSceneryLight: {
         bounds: [0, .60, 1, .90],
         glows: [[.20, .765, .075, '145,175,235', .12], [.80, .735, .075, '145,175,235', .12], [.50, .715, .075, '145,175,235', .10]]
@@ -194,7 +194,7 @@
     {
       id: 7, name: 'Nivel 7', mech: 'mech-level7-upper.png', mechLower: 'mech-level7-lower.png', bg: 'bg-level7.jpg',
       nightBg: 'bg-level7-night.webp?v=148', hdBricks: true, electrical: true,
-      nightBgExtend: true, nightBgReveal: .30,
+      nightBgExtend: true, nightBgReveal: .30, nightDark: .94, nightDarkBgReveal: .22,
       nightSceneryLight: {
         bounds: [0, .48, 1, .80],
         glows: [[.12, .605, .10, '255,175,90', .22], [.86, .565, .10, '255,175,90', .22], [.48, .675, .10, '255,175,90', .20]]
@@ -285,16 +285,25 @@
     if (nightFlashes.length > 6) nightFlashes.shift();
   }
   // Darkness overlay opacity. 0.84 matched the first night screenshots; 0.90 is about 35% less ambient.
-  const NIGHT_DARK = (() => {
-    const base = 0.90;
+  const NIGHT_DARK_OVERRIDE = (() => {
     try {
       const q = new URLSearchParams(location.search);
-      if (!q.has('dark')) return base;
+      if (!q.has('dark')) return null;
       const v = Number(q.get('dark'));
-      if (!Number.isFinite(v)) return base;
+      if (!Number.isFinite(v)) return null;
       return Math.max(0, Math.min(1, v));
-    } catch (_) { return base; }
+    } catch (_) { return null; }
   })();
+  function nightDarkness() {
+    if (NIGHT_DARK_OVERRIDE !== null) return NIGHT_DARK_OVERRIDE;
+    const v = level().nightDark;
+    return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.90;
+  }
+  function nightBackgroundReveal() {
+    const l = level();
+    if (NIGHT_DARK_OVERRIDE === null && l.nightDarkBgReveal != null) return l.nightDarkBgReveal;
+    return l.nightBgReveal || 0;
+  }
 
   // ═══════════════════════════════════════════════════════════════════════════
   // Descarga eléctrica visual. Reutilizable: activar electrical en la configuración del nivel.
@@ -17582,7 +17591,7 @@
           // Moon and distant lamps remain dimly visible; everything else stays dark.
           const a = Math.max(0, Math.min(1, (l - 65) / 100));
           d[i] = d[i+1] = d[i+2] = 255;
-          const baseReveal = level().nightBgReveal || 0;
+          const baseReveal = nightBackgroundReveal();
           d[i+3] = Math.round(Math.min(255, baseReveal * 255 + a * 190 * (1 - baseReveal)));
         }
         g.putImageData(im, 0, 0);
@@ -17599,7 +17608,7 @@
           m.width = nightBgMask.width;
           m.height = Math.round(nightBgMask.height * 1.5);
           const g = m.getContext('2d');
-          g.fillStyle = 'rgba(255,255,255,' + (level().nightBgReveal || 0) + ')';
+          g.fillStyle = 'rgba(255,255,255,' + nightBackgroundReveal() + ')';
           g.fillRect(0, nightBgMask.height, m.width, m.height - nightBgMask.height);
           g.drawImage(nightBgMask, 0, 0);
           nightBgMask.extended = m;
@@ -17765,7 +17774,7 @@
     }
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = Math.max(0, Math.min(1, NIGHT_DARK / .9));
+    ctx.globalAlpha = Math.max(0, Math.min(1, nightDarkness() / .9));
     ctx.drawImage(nightSceneryLayer, x, y, w, h);
     ctx.restore();
   }
@@ -18201,7 +18210,7 @@
     dc.globalCompositeOperation = 'source-over';
     dc.globalAlpha = 1;
     dc.clearRect(-pad, -pad, dw + pad * 2, dh + pad * 2);
-    dc.fillStyle = 'rgba(3, 6, 16, ' + NIGHT_DARK + ')';
+    dc.fillStyle = 'rgba(3, 6, 16, ' + nightDarkness() + ')';
     dc.fillRect(-pad, -pad, dw + pad * 2, dh + pad * 2);
     dc.globalCompositeOperation = 'destination-out';
     nightRevealMaskedBackground(dc, pad, dw, dh);
