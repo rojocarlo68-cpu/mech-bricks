@@ -47,13 +47,14 @@
       id: 2, name: 'Nivel 2', mech: 'mech-level2.png', bg: 'bg-level2.jpg', nightBg: 'bg-level2-night.webp?v=140',
       spriteAnim: true,
       hdBricks: true, electrical: true,
-      nightBgFrame: { zoom: 1.02, x: 0.10, y: 0 }, nightBgReveal: 0.16,
+      nightBgFrame: { anchor: .82, carBottom: .78, focusX: .34, screenX: .40 }, nightBgReveal: 0.16,
+      bgFrame: { anchor: .82, carBottom: .78, focusX: .32, screenX: .40 },
       nightSceneryLight: {
         bounds: [.18, .64, .86, .87],
         leds: [[242.3 / 720, 896.1 / 1280, -.004], [422.0 / 720, 892.5 / 1280, -.001]],
         color: '190,220,255'
       },
-      nightEye: { cells: [32, 6, 32, 6], trackPoses: true, pos: [[536.5, 103.5], [499.0, 123.7], [519.5, 108.5], [506.6, 142.0]], virtual: true, color: '255,95,125', rx: 7, ry: 7, glowRadius: 8 },
+      nightEye: { cells: [32, 6, 32, 6], trackPoses: true, softLamp: true, pos: [[536.57, 103.43], [498.24, 124.12], [519.17, 107.78], [506.65, 141.97]], virtual: true, color: '255,35,25' },
       animFrames: [
         { src: 'mech-level2.png?v=109',        offsetX: 216 },
         { src: 'mech-level2-step-r.png?v=109', offsetX: 0 },
@@ -3178,7 +3179,7 @@
       await assetsP;
       buildLevel();
       loading.classList.add('hide');
-      if (playedIntro) await fadeFromBlack(400);
+      if (playedIntro || !INTROS_ENABLED) await fadeFromBlack(400);
       paused = false;
     } catch (err) {
       paused = false;
@@ -15554,6 +15555,52 @@
     }
   }
 
+  let anchoredRoadCache = null;
+  function anchoredRoadExtension() {
+    if (anchoredRoadCache && anchoredRoadCache.img === bgImg) return anchoredRoadCache;
+    try {
+      const iw = bgImg.naturalWidth, ih = bgImg.naturalHeight;
+      const w = Math.min(768, iw), h = Math.round(w * ih / iw * .5);
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const g = c.getContext('2d');
+      // Sample the bottom road and reflect it downward.
+      const srcH = ih * .5;
+      g.save();
+      g.translate(0, h);
+      g.scale(1, -1);
+      g.drawImage(bgImg, 0, ih - srcH, iw, srcH, 0, 0, w, h);
+      g.restore();
+      const im = g.getImageData(0, 0, w, h), d = im.data;
+      // Average color of the bottom road.
+      let rr = 0, gg = 0, bb = 0, n = 0;
+      for (let y = 0; y < Math.min(h, 20); y++) {
+        for (let x = 0; x < w; x += 4) {
+          const i = (y * w + x) * 4;
+          rr += d[i]; gg += d[i + 1]; bb += d[i + 2]; n++;
+        }
+      }
+      rr /= n; gg /= n; bb /= n;
+      let seed = 731;
+      for (let y = 0; y < h; y++) {
+        const t = Math.min(1, y / (h * .35));
+        const mix = t * t * (3 - 2 * t);
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          const noise = ((seed / 4294967296) - .5) * 12;
+          d[i] = d[i] * (1 - mix) + (rr + noise) * mix;
+          d[i + 1] = d[i + 1] * (1 - mix) + (gg + noise) * mix;
+          d[i + 2] = d[i + 2] * (1 - mix) + (bb + noise) * mix;
+          d[i + 3] = 255;
+        }
+      }
+      g.putImageData(im, 0, 0);
+      anchoredRoadCache = { img: bgImg, canvas: c, color: 'rgb(' + Math.round(rr) + ',' + Math.round(gg) + ',' + Math.round(bb) + ')' };
+      return anchoredRoadCache;
+    } catch (_) { return null; }
+  }
+
   function drawBackground() {
     if (!bgImg) {
       ctx.fillStyle = level().queenBoss ? '#07060e' : '#1a0f08';
@@ -15599,16 +15646,42 @@
     const needH = Math.max(H * 1.35, (groundY + H * 0.45) / groundFrac);
     let scale = Math.max(W / iw, needH / ih) * 1.18;
     const nightFrame = nightActive() && bgImg.src.includes(level().nightBg) ? level().nightBgFrame : null;
-    if (nightFrame) scale = Math.max(W / iw, H / ih) * (nightFrame.zoom || 1.04);
+    const anchoredFrame = nightFrame || (level().bgFrame && (!level().nightBg || !bgImg.src.includes(level().nightBg)) ? level().bgFrame : null);
+    if (anchoredFrame) {
+      const a = anchoredFrame.anchor, margin = 12;
+      // Keep the car at a natural size; extend the asphalt below if the image ends early.
+      scale = Math.max(
+        (W + margin * 2) / iw,
+        (W < H ? W * 1.28 / iw : 0),
+        (groundY + margin) / (a * ih)
+      );
+    }
     const dw = iw * scale, dh = ih * scale;
     // Solo pan horizontal suave; vertical fijo al suelo bajo los pies
     const drift = Math.sin(bgT * 0.045) * Math.min(nightFrame ? 6 : 28, (dw - W) * 0.08);
     let dx = -(dw - W) * 0.5 + drift;
     // Un pelín más arriba para que los pies “pisen” el pavimento
     let dy = groundY - groundFrac * dh + brickPx * 0.5;
-    if (nightFrame) {
-      dx = Math.min(0, Math.max(W - dw, -(dw - W) * nightFrame.x + drift));
-      dy = Math.min(0, Math.max(H - dh, -(dh - H) * nightFrame.y));
+    if (anchoredFrame) {
+      const ax = anchoredFrame.screenX == null ? .5 : anchoredFrame.screenX;
+      const fx = anchoredFrame.focusX == null ? .5 : anchoredFrame.focusX;
+      dx = Math.min(0, Math.max(W - dw, W * ax - fx * dw + drift));
+      // Keep a natural amount of road between the parked car and the robot's feet.
+      const separation = H * (W > H ? .15 : .145);
+      const anchor = Math.max(.82, Math.min(.925, anchoredFrame.carBottom + separation / dh));
+      dy = Math.min(0, groundY - anchor * dh);
+    }
+    if (anchoredFrame && dy + dh < H + 12) {
+      // Extend only the foreground road, fading its markings into plain asphalt.
+      const road = anchoredRoadExtension();
+      const extH = dh * .5;
+      if (road) {
+        ctx.drawImage(road.canvas, dx, dy + dh - 3, dw, extH + 3);
+        if (dy + dh + extH < H + 12) {
+          ctx.fillStyle = road.color;
+          ctx.fillRect(dx, dy + dh + extH - 1, dw, H - (dy + dh + extH) + 25);
+        }
+      }
     }
     ctx.drawImage(bgImg, dx, dy, dw, dh);
     if (nightActive()) nightBgRect = { dx, dy, dw, dh };
@@ -15958,6 +16031,143 @@
     ctx.restore();
   }
 
+  // Soft lamps attached to the robot. Level 2 uses this in place of the generic visor light.
+  let nightLampCache = null;
+  function nightSoftLampPulse() {
+    return 0.90 + 0.10 * Math.sin(performance.now() * 0.0022);
+  }
+  function nightSoftLampGeometry() {
+    const f = (sa && sa.active) | 0;
+    const eye = level().nightEye;
+    if (!eye || !eye.softLamp || !bricks || !bricks.length) return null;
+    nightMarkVisor();
+    const p = eye.pos[f] || eye.pos[0];
+    const vw = level().animVirtW || 980, vh = level().animVirtH || 1168;
+    const gx = p[0] / vw * cols, gy = p[1] / vh * rows;
+    const ix = Math.floor(gx), iy = Math.floor(gy);
+    let br = null;
+    for (const b of nightVisorKeys || []) {
+      if (b.ix === ix && b.iy === iy) { br = b; break; }
+    }
+    const scale = cols * cellScreen / 460;
+    if (br) {
+      const angle = structureUsesRotation() ? structureAngle : 0;
+      const ux = (gx - ix - .5) * br.w, uy = (gy - iy - .5) * br.h;
+      const co = Math.cos(angle), si = Math.sin(angle);
+      return { x: br.x + br.w / 2 + ux * co - uy * si, y: br.y + br.h / 2 + ux * si + uy * co, scale, f, p, angle };
+    }
+    const v = nightVisorPos();
+    return { x: v.x, y: v.y, scale, f, p, angle: 0 };
+  }
+
+  function nightSoftLampSprites(q) {
+    if (!nightLampCache || nightLampCache.hd !== hd || nightLampCache.lid !== level().id) {
+      nightLampCache = { hd, lid: level().id, surfaces: [], glow: null };
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, 'rgba(255,45,30,.95)');
+      gr.addColorStop(.18, 'rgba(255,30,20,.60)');
+      gr.addColorStop(.48, 'rgba(255,20,15,.20)');
+      gr.addColorStop(1, 'rgba(255,15,10,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+      nightLampCache.glow = c;
+    }
+    const f = q.f;
+    if (!nightLampCache.surfaces[f] && hd && hd.frames && hd.frames[f]) {
+      // Pre-render red illumination on the helmet texture around this lamp.
+      const c = document.createElement('canvas');
+      c.width = c.height = 128;
+      const g = c.getContext('2d');
+      const span = 112;
+      g.drawImage(hd.frames[f], q.p[0] - span / 2, q.p[1] - span / 2, span, span, 0, 0, 128, 128);
+      const im = g.getImageData(0, 0, 128, 128), d = im.data;
+      for (let y = 0; y < 128; y++) {
+        for (let x = 0; x < 128; x++) {
+          const i = (y * 128 + x) * 4;
+          const dist = Math.hypot(x + .5 - 64, y + .5 - 64) / 64;
+          const fall = Math.max(0, 1 - dist);
+          const lum = (d[i] * .3 + d[i + 1] * .5 + d[i + 2] * .2) / 255;
+          const a = d[i + 3] / 255 * fall * fall;
+          d[i] = 255; d[i + 1] = 35; d[i + 2] = 22;
+          d[i + 3] = Math.round(255 * a * (.32 + .68 * lum));
+        }
+      }
+      g.putImageData(im, 0, 0);
+      nightLampCache.surfaces[f] = c;
+    }
+    return nightLampCache;
+  }
+
+  function nightSoftLampLight(dc) {
+    const q = nightSoftLampGeometry();
+    if (!q) return;
+    nightPunch(dc, q.x, q.y, 34 * q.scale, .62 * nightSoftLampPulse());
+  }
+
+  function nightDrawSoftLamp() {
+    const q = nightSoftLampGeometry();
+    if (!q) return;
+    const cache = nightSoftLampSprites(q);
+    const pulse = nightSoftLampPulse();
+    const vw = level().animVirtW || 980, vh = level().animVirtH || 1168;
+    const half = 56 / vw * cols * cellScreen;
+    ctx.save();
+    const surface = cache.surfaces[q.f];
+    if (surface && hdEnabled()) {
+      if (!cache.masked) cache.masked = [];
+      let m = cache.masked[q.f];
+      if (!m || m.bricks !== bricks) {
+        const neighbors = [];
+        for (const br of bricks) {
+          const x0 = br.ix / cols * vw, y0 = br.iy / rows * vh;
+          if (x0 + vw / cols >= q.p[0] - 56 && x0 <= q.p[0] + 56 &&
+              y0 + vh / rows >= q.p[1] - 56 && y0 <= q.p[1] + 56) neighbors.push(br);
+        }
+        const c = document.createElement('canvas');
+        c.width = c.height = 128;
+        m = cache.masked[q.f] = { canvas: c, bricks, neighbors, state: [] };
+      }
+      let dirty = m.state.length !== m.neighbors.length || !m.ready;
+      for (let i = 0; i < m.neighbors.length; i++) {
+        const br = m.neighbors[i];
+        const on = br.alive && !br.falling && !br.settled;
+        if (m.state[i] !== on) { m.state[i] = on; dirty = true; }
+      }
+      if (dirty) {
+        const g = m.canvas.getContext('2d');
+        g.globalCompositeOperation = 'source-over';
+        g.clearRect(0, 0, 128, 128);
+        g.drawImage(surface, 0, 0);
+        g.globalCompositeOperation = 'destination-out';
+        g.fillStyle = '#000';
+        for (let i = 0; i < m.neighbors.length; i++) {
+          if (m.state[i]) continue;
+          const br = m.neighbors[i];
+          const k = 128 / 112;
+          g.fillRect((br.ix / cols * vw - q.p[0] + 56) * k,
+                     (br.iy / rows * vh - q.p[1] + 56) * k,
+                     vw / cols * k, vh / rows * k);
+        }
+        g.globalCompositeOperation = 'source-over';
+        m.ready = true;
+      }
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = .85 * pulse;
+      ctx.translate(q.x, q.y);
+      if (q.angle) ctx.rotate(q.angle);
+      ctx.drawImage(m.canvas, -half, -half, half * 2, half * 2);
+      ctx.restore();
+    }
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = .78 * pulse;
+    const r = 13 * q.scale;
+    ctx.drawImage(cache.glow, q.x - r, q.y - r, r * 2, r * 2);
+    ctx.restore();
+  }
+
   function drawNight() {
     if (!nightActive()) return;
     nightEnsureSprites();
@@ -15983,8 +16193,11 @@
     nightRevealBackgroundLights(dc);
 
     if (nightVisorOn()) {
-      const v = nightVisorPos();
-      nightPunch(dc, v.x, v.y, 78, 0.95);
+      if (level().nightEye.softLamp) nightSoftLampLight(dc);
+      else {
+        const v = nightVisorPos();
+        nightPunch(dc, v.x, v.y, 78, 0.95);
+      }
     }
     const flick = 0.94 + 0.06 * Math.sin(performance.now() * 0.011);
     if (ball && nightBallLight) {
@@ -16097,7 +16310,9 @@
       }
       ctx.restore();
     }
-    if (nightVisorOn()) {
+    if (nightVisorOn() && level().nightEye.softLamp) {
+      nightDrawSoftLamp();
+    } else if (nightVisorOn()) {
       const v = nightVisorPos();
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -16739,7 +16954,7 @@
       applyBootMoney(false);
       updateHud();
       loading.classList.add('hide');
-      if (playedIntro) await fadeFromBlack(400);
+      if (playedIntro || !INTROS_ENABLED) await fadeFromBlack(400);
       paused = false;
     } catch (err) {
       paused = false;
@@ -18199,6 +18414,7 @@
       }
       updateHud();
       loading.classList.add('hide');
+      if (!INTROS_ENABLED) void fadeFromBlack(400);
       const loadedSub = hasL8Boss
         ? `${level().name} · ${l8PhaseLabel()} (${currentBossProgressPct()}% resto)`
         : `${level().name} · $` + score + ` · ♥` + lives;
@@ -18530,6 +18746,8 @@
 
   function firePlayerBomb() { return launchTimedPlayerBomb(); }
 
+  /** Pon true para volver a activar las cinemáticas de los niveles. */
+  const INTROS_ENABLED = false;
   /** Cinemáticas por nivel: video string o { type:'slides', manifest }. */
   const LEVEL_INTROS = {
     1: 'intro-level2.mp4?v=3',
@@ -18539,6 +18757,7 @@
     10: 'intro-l10.mp4?v=1',
   };
   function introsDisabled() {
+    if (!INTROS_ENABLED) return true;
     try {
       const q = new URLSearchParams(location.search);
       return q.get('skipintro') === '1' || q.get('nointro') === '1';
@@ -18753,6 +18972,7 @@
     });
   }
   function playLevelIntro(levelId) {
+    if (!INTROS_ENABLED) return Promise.resolve();
     const entry = introSrcForLevelId(levelId != null ? levelId : level().id);
     if (!entry) return Promise.resolve();
     if (introIsSlides(entry)) return playLevelIntroSlides(entry.manifest);
@@ -18761,6 +18981,10 @@
   // alias legacy
   function shouldPlayCampaignIntro() { return shouldPlayLevelIntro(); }
   function playCampaignIntro() { return playLevelIntro(level().id); }
+
+  resetBtn.addEventListener('click', () => {
+    if (!INTROS_ENABLED) void fadeFromBlack(400);
+  });
 
   wireTitleScreen();
 
@@ -18794,7 +19018,7 @@
       buildLevel();
       applyBootMoney(true);
       loading.classList.add('hide');
-      if (playedIntro) await fadeFromBlack(400);
+      if (playedIntro || !INTROS_ENABLED) await fadeFromBlack(400);
       requestAnimationFrame(frame);
     } catch (err) {
       loading.textContent = 'No pude cargar la imagen.';
