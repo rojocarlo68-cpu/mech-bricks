@@ -157,6 +157,7 @@ const HOOK = String.raw`window.OP={
            const {cx0,cy0,cx,cy}=structureCenters();
            m.translate(cx,cy);m.rotate(structureAngle);m.translate(-cx0,-cy0);
          }else m.translate(structureDX,structureDY);
+         if(hd.lower)m.drawImage(hd.lower.frames[f],originX,originY,cols*cellScreen,rows*cellScreen);
          m.drawImage(hd.frames[f],originX,originY,cols*cellScreen,rows*cellScreen);
        }
      }finally{ctx=main;}
@@ -212,7 +213,7 @@ const HOOK = String.raw`window.OP={
  },
  detach(){
    // Detach a visible group into a falling chunk without changing gameplay code.
-   const visible=bricks.filter(b=>elecVisible(b));
+   const visible=bricks.filter(b=>elecVisible(b)&&(!hd.lower||b.layer==='upper'));
    const c=visible[Math.floor(visible.length*.48)];
    const members=visible.filter(b=>Math.abs(b.ix-c.ix)<=5&&Math.abs(b.iy-c.iy)<=5);
    for(const b of members){b.falling=true;b.alive=true;}

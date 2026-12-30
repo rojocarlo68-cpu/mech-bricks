@@ -193,6 +193,20 @@
     },
     {
       id: 7, name: 'Nivel 7', mech: 'mech-level7-upper.png', mechLower: 'mech-level7-lower.png', bg: 'bg-level7.jpg',
+      nightBg: 'bg-level7-night.webp?v=148', hdBricks: true, electrical: true,
+      nightBgExtend: true, nightBgReveal: .30,
+      nightSceneryLight: {
+        bounds: [0, .48, 1, .80],
+        glows: [[.12, .605, .10, '255,175,90', .22], [.86, .565, .10, '255,175,90', .22], [.48, .675, .10, '255,175,90', .20]]
+      },
+      nightLamps: [
+        { color: '255,55,35', layer: 'upper', pos: [[462, 228], null, [460, 230], [456, 215]] },
+        { color: '255,55,35', layer: 'upper', pos: [[499, 224], [466, 225], [494, 229], [493, 214]] },
+        { color: '255,100,45', layer: 'upper', pos: [[462, 467], [486, 471], [457, 476], [453, 451]] },
+        { color: '255,55,35', layer: 'lower', hideBehindUpper: true, pos: [[468, 225], [464, 222], [465, 228], [467, 212]] },
+        { color: '255,55,35', layer: 'lower', hideBehindUpper: true, pos: [[506, 226], null, [499, 226], [501, 210]] },
+        { color: '90,170,255', layer: 'lower', hideBehindUpper: true, pos: [[482, 492], [451, 480], [482, 506], [481, 475]] }
+      ],
       dualLayer: true,
       spriteAnim: true,
       anchorMode: 'ground',
@@ -10994,6 +11008,13 @@
   };
 
   function buildLevel() {
+    if (level().dualLayer && hd && hd.lower) {
+      const old = hd;
+      hd = hdNewState(old.frames, old.vw, old.vh);
+      hd.lower = hdNewState(old.lower.frames, old.vw, old.vh);
+      hd.lower.dualPart = 'lower';
+      hdSupportDirty = false;
+    }
     if (level().id === 6 && level().hdBricks && l6BaseFrames) {
       const base = l6BaseFrames;
       hd = hdNewState(base.frames, base.vw, base.vh);
@@ -14660,7 +14681,44 @@
   let hdSupportDirty = false;
   function hdEnabled() {
     if (level().id === 6 && level().hdBricks && hd && hd.staticImage) return true;
-    return !!(level().hdBricks && level().spriteAnim && sa && !sa.dual && hd && hd.frames && hd.frames.length);
+    return !!(level().hdBricks && level().spriteAnim && sa && hd && hd.frames && hd.frames.length &&
+      (!sa.dual || hd.lower || hd.dualPart));
+  }
+
+  let hdDualBusy = false;
+  function hdDualActive() {
+    return !!(level().dualLayer && sa && sa.dual && hd && hd.lower && !hdDualBusy);
+  }
+
+  // Both King layers reuse the same HD damage and rigid-chunk renderer,
+  // with independent textures, visibility and falling pieces.
+  function hdWithDual(which, fn) {
+    const root = hd, rootSa = sa, all = bricks;
+    const state = which === 'lower' ? root.lower : root;
+    if (root.dualSource !== all) {
+      root.dualSource = all;
+      root.dualParts = {
+        upper: all.filter(b => b.layer !== 'lower'),
+        lower: all.filter(b => b.layer === 'lower')
+      };
+    }
+    const vis = rootSa.vis;
+    hdDualBusy = true;
+    try {
+      hd = state;
+      bricks = root.dualParts[which];
+      if (which === 'lower') rootSa.vis = rootSa.visLower;
+      if (state.dualOriginalFor !== rootSa) {
+        state.origVis = rootSa.vis.map(v => v.slice());
+        state.dualOriginalFor = rootSa;
+      }
+      return fn();
+    } finally {
+      rootSa.vis = vis;
+      bricks = all;
+      hd = root;
+      hdDualBusy = false;
+    }
   }
 
   let l6BaseFrames = null;
@@ -14847,6 +14905,20 @@
     });
     hd = { frames, vw, vh, lid, layers: [], sig: [], origVis: null, maps: [], cellOf: null, stamp: 0, chunks: [], frags: [], debris: null };
     if (lid === 6) l6BaseFrames = hd;
+    if (level().dualLayer && level().animLowerFrames) {
+      const defsL = level().animLowerFrames;
+      const lowerImgs = await Promise.all(defsL.map(d => loadImg(d.hdSrc || d.src)));
+      const lowerFrames = lowerImgs.map((img, i) => {
+        const cv = document.createElement('canvas'); cv.width = vw; cv.height = vh;
+        const d = defsL[i], c = cv.getContext('2d');
+        if (d.w && d.h) c.drawImage(img, d.offsetX || 0, d.offsetY || 0, d.w, d.h);
+        else c.drawImage(img, d.offsetX || 0, d.offsetY || 0);
+        hdMakeOpaque(cv);
+        return cv;
+      });
+      hd.lower = hdNewState(lowerFrames, vw, vh);
+      hd.lower.dualPart = 'lower';
+    }
   }
 
   function hdHash(ix, iy, salt) {
@@ -14962,11 +15034,29 @@
     }
   }
 
+  // The King can extend beyond the initial viewport and then move into it.
+  function hdDualExtent() {
+    if (!level().dualLayer || !hd || !(hd.lower || hd.dualPart)) return null;
+    const left = Math.max(0, Math.ceil(-originX * dpr) + 2);
+    const top = Math.max(0, Math.ceil(-originY * dpr) + 2);
+    const right = Math.max(canvas.width, Math.ceil((originX + cols * cellScreen) * dpr) + 2);
+    const bottom = Math.max(canvas.height, Math.ceil((originY + rows * cellScreen) * dpr) + 2);
+    return { left, top, width: right + left, height: bottom + top };
+  }
+
   function hdEnsureLayer(f) {
     let cv = hd.layers[f];
-    if (!cv || cv.width !== canvas.width || cv.height !== canvas.height) {
+    const ext = hdDualExtent();
+    const width = ext ? ext.width : canvas.width;
+    const height = ext ? ext.height : canvas.height;
+    if (!cv || cv.width !== width || cv.height !== height ||
+        (ext && (cv.hdLeft !== ext.left || cv.hdTop !== ext.top))) {
       cv = document.createElement('canvas');
-      cv.width = canvas.width; cv.height = canvas.height;
+      cv.width = width; cv.height = height;
+      if (ext) {
+        cv.hdLeft = ext.left; cv.hdTop = ext.top;
+        cv.hdDrawW = width / dpr; cv.hdDrawH = height / dpr;
+      }
       hd.layers[f] = cv;
       hd.sig[f] = null;
     }
@@ -14997,6 +15087,13 @@
 
   function hdRobotBounds() {
     const gw = cols * cellScreen, gh = rows * cellScreen;
+    const ext = hdDualExtent();
+    if (ext) return {
+      x0: Math.floor(originX * dpr) - 2,
+      y0: Math.floor(originY * dpr) - 2,
+      x1: Math.ceil((originX + gw) * dpr) + 2,
+      y1: Math.ceil((originY + gh) * dpr) + 2,
+    };
     const Wd = canvas.width, Hd = canvas.height;
     return {
       x0: Math.max(0, Math.floor(originX * dpr) - 2),
@@ -15033,14 +15130,14 @@
   function hdPaintSource(lc, f, rect) {
     const gw = cols * cellScreen, gh = rows * cellScreen;
     lc.save();
-    lc.setTransform(1, 0, 0, 1, 0, 0);
+    lc.setTransform(1, 0, 0, 1, lc.canvas.hdLeft || 0, lc.canvas.hdTop || 0);
     lc.beginPath();
     lc.rect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
     lc.clip();
     lc.clearRect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
     lc.imageSmoothingEnabled = true;
     lc.imageSmoothingQuality = 'high';
-    lc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    lc.setTransform(dpr, 0, 0, dpr, lc.canvas.hdLeft || 0, lc.canvas.hdTop || 0);
     lc.drawImage(hd.frames[f], originX, originY, gw, gh);
     lc.restore();
   }
@@ -15066,10 +15163,12 @@
     const kk = new Int16Array(N);
     const ow = new Int16Array(N);
     const flags = new Uint8Array(N);
-    const nL = new Float32Array(N);
-    const nR = new Float32Array(N);
-    const nT = new Float32Array(N);
-    const nB = new Float32Array(N);
+    const compact = !!level().dualLayer;
+    const E = compact ? 0 : N;
+    const nL = new Float32Array(E);
+    const nR = new Float32Array(E);
+    const nT = new Float32Array(E);
+    const nB = new Float32Array(E);
     const edgeN = (a, b2, salt, along, phase) => {
       let n = (hdHash(a, b2, salt) - 0.5) * 2 * AMP + Math.sin(along * 0.85 + phase) * AMP * 0.45;
       if (n > AMP) n = AMP;
@@ -15097,23 +15196,23 @@
         const lx = vx - ex[ix], rx = ex[ix + 1] - vx;
         const ty = vy - ey[iy], by = ey[iy + 1] - vy;
         let fl = 0;
-        if (ix > 0 && lx < cw * AMP) { fl |= 1; nL[i] = edgeN(ix, iy, 1, vy, ix * 1.7) * cw; }
-        if (ix < C - 1 && rx < cw * AMP) { fl |= 2; nR[i] = edgeN(ix + 1, iy, 1, vy, (ix + 1) * 1.7) * cw; }
-        if (iy > 0 && ty < ch * AMP) { fl |= 4; nT[i] = edgeN(ix, iy, 2, vx, iy * 1.3) * ch; }
-        if (iy < R - 1 && by < ch * AMP) { fl |= 8; nB[i] = edgeN(ix, iy + 1, 2, vx, (iy + 1) * 1.3) * ch; }
+        if (ix > 0 && lx < cw * AMP) { fl |= 1; if (!compact) nL[i] = edgeN(ix, iy, 1, vy, ix * 1.7) * cw; }
+        if (ix < C - 1 && rx < cw * AMP) { fl |= 2; if (!compact) nR[i] = edgeN(ix + 1, iy, 1, vy, (ix + 1) * 1.7) * cw; }
+        if (iy > 0 && ty < ch * AMP) { fl |= 4; if (!compact) nT[i] = edgeN(ix, iy, 2, vx, iy * 1.3) * ch; }
+        if (iy < R - 1 && by < ch * AMP) { fl |= 8; if (!compact) nB[i] = edgeN(ix, iy + 1, 2, vx, (iy + 1) * 1.3) * ch; }
         // store distances in unused? distances depend on pixel, needed for tear compare.
         flags[i] = fl;
       }
     }
     // distances: recompute cheaply? store them
-    const dL = new Float32Array(N), dR = new Float32Array(N), dT = new Float32Array(N), dB = new Float32Array(N);
+    const dL = new Float32Array(E), dR = new Float32Array(E), dT = new Float32Array(E), dB = new Float32Array(E);
     for (let y = b.y0; y < b.y1; y++) {
       const vy = (y + 0.5 - oyd) * sy;
       if (vy < 0 || vy >= vh) continue;
       const row = (y - b.y0) * w;
       for (let x = b.x0; x < b.x1; x++) {
         const i = row + (x - b.x0);
-        if (flags[i] & 48) continue;
+        if (compact || (flags[i] & 48)) continue;
         const vx = (x + 0.5 - oxd) * sx;
         const k = kk[i];
         const ix = k % C, iy = (k / C) | 0;
@@ -15123,7 +15222,7 @@
         dB[i] = ey[iy + 1] - vy;
       }
     }
-    hd.pix[f] = { kk, ow, flags, nL, nR, nT, nB, dL, dR, dT, dB, x0: b.x0, y0: b.y0, w, h };
+    hd.pix[f] = { kk, ow, flags, nL, nR, nT, nB, dL, dR, dT, dB, x0: b.x0, y0: b.y0, w, h, compact };
     return hd.pix[f];
   }
 
@@ -15168,6 +15267,33 @@
             keep = o >= 0 && st[o] === 1;
           }
           const selfSolid = keep;
+          if (pix.compact) {
+            if (fl & 15) {
+              const ix = k % C, iy = (k / C) | 0;
+              const cw = hd.vw / C, ch = hd.vh / rows;
+              const vx = (x + .5 - originX * dpr) * hd.vw / (cols * cellScreen * dpr);
+              const vy = (y + .5 - originY * dpr) * hd.vh / (rows * cellScreen * dpr);
+              for (let e = 0; e < 4; e++) {
+                if (!(fl & (1 << e))) continue;
+                const nk = e === 0 ? k - 1 : e === 1 ? k + 1 : e === 2 ? k - C : k + C;
+                const nb = st[nk];
+                if (!((selfSolid && nb === 2) || (!selfSolid && s === 2 && nb === 1))) continue;
+                let n;
+                if (e < 2) {
+                  const exi = ix + (e === 1 ? 1 : 0);
+                  n = (hdHash(exi, iy, 1) - .5) * .32 + Math.sin(vy * .85 + exi * 1.7) * .16 * .45;
+                  n = Math.max(-.16, Math.min(.16, n)) * cw;
+                } else {
+                  const eyi = iy + (e === 3 ? 1 : 0);
+                  n = (hdHash(ix, eyi, 2) - .5) * .32 + Math.sin(vx * .85 + eyi * 1.3) * .16 * .45;
+                  n = Math.max(-.16, Math.min(.16, n)) * ch;
+                }
+                const dist = e === 0 ? vx - hd.ex[ix] : e === 1 ? hd.ex[ix + 1] - vx : e === 2 ? vy - hd.ey[iy] : hd.ey[iy + 1] - vy;
+                if (selfSolid && nb === 2 && n > 0 && dist < n) keep = false;
+                else if (!selfSolid && s === 2 && nb === 1 && n < 0 && dist < -n) keep = true;
+              }
+            }
+          } else {
           if (fl & 1) {
             const n = nL[i], dist = dL[i], nb = st[k - 1];
             if (selfSolid && nb === 2 && n > 0 && dist < n) keep = false;
@@ -15188,6 +15314,7 @@
             if (selfSolid && nb === 2 && n > 0 && dist < n) keep = false;
             else if (!selfSolid && s === 2 && nb === 1 && n < 0 && dist < -n) keep = true;
           }
+          }
         }
         if (!keep) {
           const o = ((y - y0) * mw + (x - x0)) * 4;
@@ -15197,7 +15324,7 @@
     }
     mc.putImageData(img, 0, 0);
     lc.save();
-    lc.setTransform(1, 0, 0, 1, 0, 0);
+    lc.setTransform(1, 0, 0, 1, lc.canvas.hdLeft || 0, lc.canvas.hdTop || 0);
     lc.globalCompositeOperation = 'destination-out';
     lc.drawImage(mask, x0, y0);
     lc.restore();
@@ -15205,11 +15332,11 @@
 
   function hdDrawCracks(lc, f, dmg, rect) {
     lc.save();
-    lc.setTransform(1, 0, 0, 1, 0, 0);
+    lc.setTransform(1, 0, 0, 1, lc.canvas.hdLeft || 0, lc.canvas.hdTop || 0);
     lc.beginPath();
     lc.rect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
     lc.clip();
-    lc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    lc.setTransform(dpr, 0, 0, dpr, lc.canvas.hdLeft || 0, lc.canvas.hdTop || 0);
     for (let i = 0; i < bricks.length; i++) {
       const br = bricks[i];
       if (!dmg[br.key]) continue;
@@ -15399,6 +15526,7 @@
 
   function hdChunkReset() {
     if (!hd) return;
+    if (hd.lower) { hd.lower.chunks = []; hd.lower.frags = []; hd.lower.debris = null; }
     hd.chunks = [];
     hd.frags = [];
     hd.debris = null;
@@ -15759,6 +15887,11 @@
 
   function hdUpdateChunks(dt) {
     if (!hdChunkLevel()) return false;
+    if (hdDualActive()) {
+      hdWithDual('lower', () => hdUpdateChunks(dt));
+      hdWithDual('upper', () => hdUpdateChunks(dt));
+      return true;
+    }
     hdGroupFalling();
     if (!hd.chunks) hd.chunks = [];
     if (!hd.frags) hd.frags = [];
@@ -15838,6 +15971,11 @@
 
   function hdDrawChunks() {
     if (!hdChunkLevel()) return false;
+    if (hdDualActive()) {
+      hdWithDual('lower', hdDrawChunks);
+      hdWithDual('upper', hdDrawChunks);
+      return true;
+    }
     if (hd.debris) {
       ctx.drawImage(hd.debris, 0, 0, W, H);
     }
@@ -16101,17 +16239,30 @@
         }
       }
     }
+    let extendedNight = null;
     if (nightActive() && level().nightBgExtend && nightIsBackground() && dy + dh < H + 12) {
       const floor = anchoredRoadExtension();
       if (floor) {
-        ctx.drawImage(floor.canvas, dx, dy + dh - 3, dw, dh * .5 + 3);
-        if (dy + dh * 1.5 < H + 12) {
+        if (!floor.combined) {
+          const c = document.createElement('canvas');
+          c.width = iw; c.height = Math.round(ih * 1.5);
+          const g = c.getContext('2d');
+          g.fillStyle = floor.color;
+          g.fillRect(0, 0, c.width, c.height);
+          g.drawImage(floor.canvas, 0, ih - 2, iw, c.height - ih + 2);
+          g.drawImage(bgImg, 0, 0, iw, ih);
+          floor.combined = c;
+        }
+        extendedNight = floor.combined;
+        const totalH = dh * extendedNight.height / ih;
+        ctx.drawImage(extendedNight, dx, dy, dw, totalH);
+        if (dy + totalH < H + 12) {
           ctx.fillStyle = floor.color;
-          ctx.fillRect(dx, dy + dh * 1.5 - 1, dw, H - (dy + dh * 1.5) + 25);
+          ctx.fillRect(dx, dy + totalH - 1, dw, H - (dy + totalH) + 25);
         }
       }
     }
-    ctx.drawImage(bgImg, dx, dy, dw, dh);
+    if (!extendedNight) ctx.drawImage(bgImg, dx, dy, dw, dh);
     if (nightActive()) nightBgRect = { dx, dy, dw, dh };
     // L6 head-turn: ruined corridor wipes in from the right (looking right)
     if (l6CamFX && l6CamFX.nextImg && !l6CamFX.swapped) {
@@ -16142,16 +16293,12 @@
 
     // Capas suaves de “calor” sin mover el suelo
     ctx.save();
+    const heatImg = extendedNight || bgImg;
+    const heatH = extendedNight ? dh * extendedNight.height / ih : dh;
     ctx.globalAlpha = 0.10;
-    ctx.drawImage(bgImg, dx + Math.sin(bgT * 0.06) * 6, dy - 4, dw, dh);
+    ctx.drawImage(heatImg, dx + Math.sin(bgT * 0.06) * 6, dy - 4, dw, heatH);
     ctx.globalAlpha = 0.06;
-    ctx.drawImage(bgImg, dx - 8, dy + 3, dw, dh);
-    if (nightActive() && level().nightBgExtend && nightIsBackground() && dy + dh < H + 12 && anchoredRoadCache && anchoredRoadCache.img === bgImg) {
-      ctx.globalAlpha = .10;
-      ctx.drawImage(anchoredRoadCache.canvas, dx + Math.sin(bgT * .06) * 6, dy + dh - 7, dw, dh * .5 + 3);
-      ctx.globalAlpha = .06;
-      ctx.drawImage(anchoredRoadCache.canvas, dx - 8, dy + dh, dw, dh * .5 + 3);
-    }
+    ctx.drawImage(heatImg, dx - 8, dy + 3, dw, heatH);
     ctx.restore();
 
     // Vineta ligera (no tapa tanto el suelo)
@@ -16200,15 +16347,18 @@
       ctx.translate(cx, cy);
       ctx.rotate(structureAngle);
       ctx.translate(-cx0, -cy0);
-      ctx.drawImage(layerCanvas, 0, 0, W, H);
+      if (layerCanvas.hdDrawW) ctx.drawImage(layerCanvas, -layerCanvas.hdLeft / dpr, -layerCanvas.hdTop / dpr, layerCanvas.hdDrawW, layerCanvas.hdDrawH);
+      else ctx.drawImage(layerCanvas, 0, 0, W, H);
       ctx.restore();
     } else if (structureDX || structureDY) {
       ctx.save();
       ctx.translate(structureDX, structureDY);
-      ctx.drawImage(layerCanvas, 0, 0, W, H);
+      if (layerCanvas.hdDrawW) ctx.drawImage(layerCanvas, -layerCanvas.hdLeft / dpr, -layerCanvas.hdTop / dpr, layerCanvas.hdDrawW, layerCanvas.hdDrawH);
+      else ctx.drawImage(layerCanvas, 0, 0, W, H);
       ctx.restore();
     } else {
-      ctx.drawImage(layerCanvas, 0, 0, W, H);
+      if (layerCanvas.hdDrawW) ctx.drawImage(layerCanvas, -layerCanvas.hdLeft / dpr, -layerCanvas.hdTop / dpr, layerCanvas.hdDrawW, layerCanvas.hdDrawH);
+      else ctx.drawImage(layerCanvas, 0, 0, W, H);
     }
   }
 
@@ -16217,7 +16367,10 @@
     ctx.globalAlpha = 1;
     if (ctx.globalCompositeOperation !== 'destination-out') ctx.globalCompositeOperation = 'source-over';
     try {
-      if (hdEnabled()) drawOneBrickLayer(hdLayerForActive());
+      if (hdEnabled() && hdDualActive()) {
+        hdWithDual('lower', () => drawOneBrickLayer(hdLayerForActive()));
+        hdWithDual('upper', () => drawOneBrickLayer(hdLayerForActive()));
+      } else if (hdEnabled()) drawOneBrickLayer(hdLayerForActive());
       else {
         // Seal small antialiased seams between adjacent legacy bricks.
         // Masking passes need only one draw.
@@ -16396,15 +16549,24 @@
     if (nightBgMask) {
       const sc = dc.canvas.nightScale;
       dc.globalAlpha = 1;
-      dc.drawImage(nightBgMask, nightBgRect.dx * sc, nightBgRect.dy * sc, nightBgRect.dw * sc, nightBgRect.dh * sc);
-      if (level().nightBgExtend) {
-        const bottom = nightBgRect.dy + nightBgRect.dh;
-        if (bottom < H + 24) {
-          dc.globalAlpha = level().nightBgReveal || 0;
-          dc.fillStyle = '#fff';
-          dc.fillRect(nightBgRect.dx * sc, (bottom - 1) * sc, nightBgRect.dw * sc, (H + 48 - bottom + 1) * sc);
-          dc.globalAlpha = 1;
+      if (level().nightBgExtend && nightBgRect.dy + nightBgRect.dh < H + 24) {
+        // One continuous mask avoids a bright line where the floor is extended.
+        if (!nightBgMask.extended) {
+          const m = document.createElement('canvas');
+          m.width = nightBgMask.width;
+          m.height = Math.round(nightBgMask.height * 1.5);
+          const g = m.getContext('2d');
+          g.fillStyle = 'rgba(255,255,255,' + (level().nightBgReveal || 0) + ')';
+          g.fillRect(0, nightBgMask.height, m.width, m.height - nightBgMask.height);
+          g.drawImage(nightBgMask, 0, 0);
+          nightBgMask.extended = m;
         }
+        const m = nightBgMask.extended;
+        dc.drawImage(m, 0, 0, m.width, m.height,
+          nightBgRect.dx * sc, nightBgRect.dy * sc,
+          nightBgRect.dw * sc, nightBgRect.dh * sc * m.height / nightBgMask.height);
+      } else {
+        dc.drawImage(nightBgMask, nightBgRect.dx * sc, nightBgRect.dy * sc, nightBgRect.dw * sc, nightBgRect.dh * sc);
       }
     }
   }
@@ -16742,6 +16904,11 @@
     const f = (sa && sa.active) | 0;
     const fr = l.frames[f];
     if (!fr) return null;
+    if (l.d.hideBehindUpper && gridUpper && sa && sa.dual) {
+      const id = gridUpper[Math.floor(fr.gy) * cols + Math.floor(fr.gx)];
+      const armor = id >= 0 ? bricks[id] : null;
+      if (armor && armor.alive && !armor.falling && !armor.settled) return null;
+    }
     const vw = level().animVirtW || 980, vh = level().animVirtH || 1168;
     let x, y, angle = 0;
     if (fr.br) {
@@ -16888,7 +17055,12 @@
     for (const l of lamps) {
       const q = nightMultiLamp(l);
       if (!q) continue;
-      const surface = nightMultiSurface(l, q);
+      const rootHd = hd;
+      let surface;
+      try {
+        if (l.d.layer === 'lower' && hd && hd.lower) hd = hd.lower;
+        surface = nightMultiSurface(l, q);
+      } finally { hd = rootHd; }
       if (surface) {
         ctx.save();
         ctx.translate(q.x, q.y);
