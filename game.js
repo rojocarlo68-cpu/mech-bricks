@@ -194,6 +194,13 @@
   let nightLight = null;
   let nightBallImg = null;
   let nightBallLight = null;
+  let nightFlashes = [];
+  let nightFlashPrev = 0;
+  function nightAddFlash(x, y, radius, dur) {
+    if (!nightActive()) return;
+    nightFlashes.push({ x, y, radius, dur, age: 0 });
+    if (nightFlashes.length > 6) nightFlashes.shift();
+  }
   // Darkness overlay opacity. 0.84 matched the first night screenshots; 0.90 is about 35% less ambient.
   const NIGHT_DARK = (() => {
     const base = 0.90;
@@ -10520,6 +10527,7 @@
   }
 
   function spawnMetalSparks(x, y, ds) {
+    nightAddFlash(x, y, 78, 0.30);
     // L9/L10: chispas de impacto de bomba según profundidad (1.0 si no se indica)
     const k = (typeof ds === 'number' && ds > 0) ? ds : 1;
     const palette = [
@@ -10572,6 +10580,7 @@
 
   function spawnLandingBurst(br) {
     const x = br.x + br.w / 2;
+    nightAddFlash(x, groundY - 8, 72, 0.28);
     spawnGroundCloud(x, 0.7 + Math.random() * 0.6);
     if (Math.random() < 0.35) {
       // mini explosión ocasional al impactar
@@ -15076,11 +15085,28 @@
       nightPunch(dc, paddle.x + paddle.w * 0.82, paddle.y + paddle.h * 0.55, 34, 0.8);
       nightPunch(dc, px, paddle.y + paddle.h + 22, 58, 0.88);
     }
+    {
+      const now = performance.now();
+      let fdt = nightFlashPrev ? (now - nightFlashPrev) / 1000 : 0;
+      nightFlashPrev = now;
+      if (typeof paused !== 'undefined' && paused) fdt = 0;
+      if (fdt > 0.08) fdt = 0.08;
+      for (let i = nightFlashes.length - 1; i >= 0; i--) {
+        const f = nightFlashes[i];
+        f.age += fdt;
+        if (f.age >= f.dur) { nightFlashes.splice(i, 1); continue; }
+        const u = 1 - f.age / f.dur;
+        nightPunch(dc, f.x, f.y, f.radius * (0.72 + 0.28 * u), 0.98 * u);
+      }
+    }
     if (particles) {
-      for (let i = 0; i < particles.length; i++) {
+      let small = 0;
+      for (let i = particles.length - 1; i >= 0 && small < 14; i--) {
         const p = particles[i];
-        if (!p) continue;
-        nightPunch(dc, p.x, p.y, 28, 0.75);
+        if (!p || !p.metal) continue;
+        const life = Math.max(0, Math.min(1, p.life / Math.max(0.05, p.maxLife || 0.3)));
+        nightPunch(dc, p.x, p.y, 12, 0.85 * life);
+        small++;
       }
     }
     if (typeof bombExplosions !== 'undefined' && bombExplosions) {
@@ -15093,7 +15119,23 @@
       nightPunch(dc, playerBomb.x, playerBomb.y, 36, 0.8);
     }
     if (typeof laserBolts !== 'undefined' && laserBolts) {
-      for (const b of laserBolts) nightPunch(dc, b.x, b.y, 42, 0.95);
+      for (const b of laserBolts) nightPunch(dc, b.x, b.y, 58, 1);
+    }
+    if (typeof l8Lasers !== 'undefined' && l8Lasers && l8Lasers.length) {
+      let beams = 0;
+      for (const L of l8Lasers) {
+        if (!L || beams >= 8) break;
+        const pts = (L.bounce && L.pts && L.pts.length >= 2) ? L.pts : [{ x: L.x0, y: L.y0 }, { x: L.x1, y: L.y1 }];
+        for (let i = 0; i < pts.length - 1 && beams < 8; i++) {
+          const a = pts[i], b = pts[i + 1];
+          if (!a || !b) continue;
+          for (let k = 0; k <= 3 && beams < 8; k++) {
+            const t = k / 3;
+            nightPunch(dc, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, 46, 0.9);
+            beams++;
+          }
+        }
+      }
     }
 
     dc.globalAlpha = 1;
@@ -15116,6 +15158,22 @@
       ctx.beginPath();
       ctx.arc(ball.x, ball.y, 110, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+    }
+    if (nightFlashes.length) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const f of nightFlashes) {
+        const u = Math.max(0, 1 - f.age / f.dur);
+        const g = ctx.createRadialGradient(f.x, f.y, 2, f.x, f.y, f.radius * 0.55);
+        g.addColorStop(0, 'rgba(255,190,90,' + (0.42 * u).toFixed(3) + ')');
+        g.addColorStop(0.45, 'rgba(255,130,40,' + (0.18 * u).toFixed(3) + ')');
+        g.addColorStop(1, 'rgba(255,90,20,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.radius * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
     if (nightVisorOn()) {
