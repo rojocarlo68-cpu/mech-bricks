@@ -182,6 +182,17 @@
       paddleScale: 0.80, groundFrac: 0.8, ballSpeed: 1.12, brickDamageMult: 1.3 },
   ];
   let levelIndex = 0;
+  const nightMode = (() => {
+    try {
+      const q = new URLSearchParams(location.search);
+      return q.get('night') !== '0';
+    } catch (_) { return true; }
+  })();
+  let nightVisorOff = false;
+  let nightVisorKeys = null;
+  let nightDark = null;
+  let nightLight = null;
+  let nightBallImg = null;
   function level() { return LEVELS[levelIndex]; }
   function levelBallSpeedMult() {
     let m = level().ballSpeed || 1;
@@ -10094,6 +10105,8 @@
   };
 
   function buildLevel() {
+    nightVisorOff = false;
+    nightVisorKeys = null;
     resizeCanvas();
     clearL6Timers();
     l6Wave = 1;
@@ -14926,6 +14939,154 @@
     drawOneBrickLayer(brickLayer);
   }
 
+
+  function nightActive() {
+    return nightMode && level().id === 1 && !!level().hdBricks;
+  }
+
+  function nightEnsureSprites() {
+    if (!nightLight) {
+      const c = document.createElement('canvas');
+      c.width = 128; c.height = 128;
+      const g = c.getContext('2d');
+      const grd = g.createRadialGradient(64, 64, 4, 64, 64, 64);
+      grd.addColorStop(0, 'rgba(255,255,255,1)');
+      grd.addColorStop(0.45, 'rgba(255,255,255,0.55)');
+      grd.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grd;
+      g.fillRect(0, 0, 128, 128);
+      nightLight = c;
+    }
+    if (!nightBallImg) {
+      nightBallImg = new Image();
+      nightBallImg.src = 'night-ball.png';
+    }
+  }
+
+  function nightMarkVisor() {
+    if (nightVisorKeys || !bricks || !bricks.length) return;
+    nightVisorKeys = [];
+    for (const br of bricks) {
+      if (!br || br.ix == null) continue;
+      if (br.ix >= 26 && br.ix <= 33 && br.iy >= 9 && br.iy <= 14) nightVisorKeys.push(br);
+    }
+  }
+
+  function nightVisorOn() {
+    if (nightVisorOff) return false;
+    nightMarkVisor();
+    if (!nightVisorKeys) return true;
+    for (const br of nightVisorKeys) {
+      if (!br.alive || br.falling || br.settled) { nightVisorOff = true; return false; }
+    }
+    return true;
+  }
+
+  function nightVisorPos() {
+    const f = (sa && sa.active) | 0;
+    const defs = level().animFrames || [];
+    const dx = (defs[f] && defs[f].offsetX) || 0;
+    const dy = (defs[f] && defs[f].offsetY) || 0;
+    const img = hd && hd.frames ? null : null;
+    // visor centers in source pixels, then placed with the same offset used to pack frames
+    const src = [
+      [308.4, 150.4],
+      [380.4, 152.8],
+      [380.4, 147.6],
+      [380.2, 248.9],
+    ];
+    const p = src[f] || src[0];
+    const vw = (level().animVirtW || 980);
+    const vh = (level().animVirtH || 1168);
+    const gw = cols * cellScreen, gh = rows * cellScreen;
+    return {
+      x: originX + ((p[0] + dx) / vw) * gw + structureDX,
+      y: originY + ((p[1] + dy) / vh) * gh + structureDY,
+    };
+  }
+
+  function nightPunch(dc, x, y, radius, strength) {
+    if (!nightLight || radius <= 1) return;
+    const sc = dc.canvas.width / W;
+    dc.globalAlpha = strength;
+    dc.drawImage(nightLight, (x - radius) * sc, (y - radius) * sc, radius * 2 * sc, radius * 2 * sc);
+  }
+
+  function drawNight() {
+    if (!nightActive()) return;
+    nightEnsureSprites();
+    const scale = 0.28;
+    const dw = Math.max(2, Math.round(W * scale));
+    const dh = Math.max(2, Math.round(H * scale));
+    if (!nightDark || nightDark.width !== dw || nightDark.height !== dh) {
+      nightDark = document.createElement('canvas');
+      nightDark.width = dw;
+      nightDark.height = dh;
+    }
+    const dc = nightDark.getContext('2d');
+    dc.setTransform(1, 0, 0, 1, 0, 0);
+    dc.globalCompositeOperation = 'source-over';
+    dc.globalAlpha = 1;
+    dc.clearRect(0, 0, dw, dh);
+    dc.fillStyle = 'rgba(3, 6, 16, 0.84)';
+    dc.fillRect(0, 0, dw, dh);
+    dc.globalCompositeOperation = 'destination-out';
+
+    if (nightVisorOn()) {
+      const v = nightVisorPos();
+      nightPunch(dc, v.x, v.y, 78, 0.95);
+    }
+    if (ball) nightPunch(dc, ball.x, ball.y, Math.max(70, ball.r * 7), 1);
+    if (paddle) {
+      nightPunch(dc, paddle.x + paddle.w / 2, paddle.y + paddle.h * 0.4, Math.max(54, paddle.w * 0.7), 0.9);
+      nightPunch(dc, paddle.x + paddle.w / 2, paddle.y + paddle.h + 16, 36, 0.7);
+    }
+    if (particles) {
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        if (!p) continue;
+        nightPunch(dc, p.x, p.y, 28, 0.75);
+      }
+    }
+    if (typeof bombExplosions !== 'undefined' && bombExplosions) {
+      for (const e of bombExplosions) {
+        if (!e) continue;
+        nightPunch(dc, e.x, e.y, Math.max(90, (e.r || 40) * 2.2), 1);
+      }
+    }
+    if (typeof playerBomb !== 'undefined' && playerBomb && playerBomb.alive) {
+      nightPunch(dc, playerBomb.x, playerBomb.y, 36, 0.8);
+    }
+    if (typeof laserBolts !== 'undefined' && laserBolts) {
+      for (const b of laserBolts) nightPunch(dc, b.x, b.y, 42, 0.95);
+    }
+
+    dc.globalAlpha = 1;
+    dc.globalCompositeOperation = 'source-over';
+    ctx.save();
+    ctx.drawImage(nightDark, 0, 0, W, H);
+    ctx.restore();
+
+    // Keep the light sources themselves readable on top of the darkness.
+    if (ball && nightBallImg && nightBallImg.complete && nightBallImg.naturalWidth) {
+      const s = ball.r * 2.35;
+      ctx.drawImage(nightBallImg, ball.x - s / 2, ball.y - s / 2, s, s);
+    }
+    if (nightVisorOn()) {
+      const v = nightVisorPos();
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createRadialGradient(v.x, v.y, 1, v.x, v.y, 16);
+      g.addColorStop(0, 'rgba(255,170,60,0.85)');
+      g.addColorStop(1, 'rgba(255,90,20,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(v.x, v.y, 18, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   function draw() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
@@ -15039,6 +15200,7 @@
         ctx.restore();
       }
     }
+    if (nightActive()) drawNight();
     ctx.restore();
     // Fundido a negro (pantalla completa, sin shake)
     if (level().queenBoss && l8Fade) drawL8FadeBlack();
@@ -16914,6 +17076,7 @@
         laserExpireAt: laserCannonsActive ? (laserExpireAt || 0) : 0,
         crackIntensity,
         l8Boss,
+        nightVisorOff: !!nightVisorOff,
       };
       localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
       animateSaveButton(true);
@@ -16965,6 +17128,7 @@
       await Promise.all([loadImage(), loadBg()]);
       buildLevel();
       // buildLevel resets lives — restore inventory/progress after
+      nightVisorOff = !!data.nightVisorOff;
       score = Math.max(0, data.score | 0);
       lives = (typeof data.lives === 'number' && data.lives > 0) ? data.lives : START_LIVES;
       backpack = Array.isArray(data.backpack) ? data.backpack.slice(0, PACK_MAX) : [];
