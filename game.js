@@ -106,7 +106,17 @@
       paddleScale: 0.98, groundFrac: 0.80, dodge: false, mechScale: 0.7, irregularBricks: true,
     },
     {
-      id: 4, name: 'Nivel 4', mech: 'mech-level4.png', bg: 'bg-level4.jpg',
+      id: 4, name: 'Nivel 4', mech: 'mech-level4.png', bg: 'bg-level4.jpg', nightBg: 'bg-level4-night.webp?v=144',
+      hdBricks: true, electrical: true, nightBgReveal: .24,
+      nightBgCover: { focusX: .43, portraitFocusX: .43, portraitTop: true, focusY: 0 },
+      nightSceneryLight: {
+        bounds: [0, 0, .49, .32],
+        glows: [[.24, .15, .24, '130,165,255', .32], [.24, .15, .08, '180,205,255', .22]]
+      },
+      nightLamps: [
+        { color: '190,220,255', pos: [[444.7, 270.3], [470.2, 241.0], [430, 266.5], [443.7, 236.0]] },
+        { color: '190,220,255', pos: [[505.3, 272.2], [519.5, 255.1], [486.5, 252.6], [496.1, 233.8]] }
+      ],
       spriteAnim: true,
       animMode: 'flyer',
       anchorMode: 'core',
@@ -15714,6 +15724,10 @@
     const needH = Math.max(H * 1.35, (groundY + H * 0.45) / groundFrac);
     let scale = Math.max(W / iw, needH / ih) * 1.18;
     const nightFrame = nightActive() && bgImg.src.includes(level().nightBg) ? level().nightBgFrame : null;
+    const coverFrame = nightActive() && nightIsBackground() ? level().nightBgCover : null;
+    if (coverFrame) {
+      scale = Math.max((W + 48) / iw, (H + 48) / ih);
+    }
     const anchoredFrame = nightFrame || (level().bgFrame && (!level().nightBg || !bgImg.src.includes(level().nightBg)) ? level().bgFrame : null);
     if (anchoredFrame) {
       const a = anchoredFrame.anchor, margin = 12;
@@ -15730,6 +15744,12 @@
     let dx = -(dw - W) * 0.5 + drift;
     // Un pelín más arriba para que los pies “pisen” el pavimento
     let dy = groundY - groundFrac * dh + brickPx * 0.5;
+    if (coverFrame) {
+      const fx = W < H ? (coverFrame.portraitFocusX ?? coverFrame.focusX) : coverFrame.focusX;
+      dx = Math.min(0, Math.max(W - dw, W * .5 - (fx ?? .5) * dw + drift * .15));
+      dy = Math.min(0, Math.max(H - dh, H * .5 - (coverFrame.focusY ?? .5) * dh));
+      if (W < H && coverFrame.portraitTop) dy = -16;
+    }
     if (anchoredFrame) {
       const ax = anchoredFrame.screenX == null ? .5 : anchoredFrame.screenX;
       const fx = anchoredFrame.focusX == null ? .5 : anchoredFrame.focusX;
@@ -15958,11 +15978,21 @@
     dc.drawImage(nightLight, (x - radius) * sc, (y - radius) * sc, radius * 2 * sc, radius * 2 * sc);
   }
 
+  function nightIsBackground() {
+    if (!bgImg || !bgImg.src || !level().nightBg) return false;
+    const l = level();
+    if (bgImg.src.includes(l.nightBg)) return true;
+    if (l.nightBgB && bgImg.src.includes(l.nightBgB)) return true;
+    if (l.nightBgC && bgImg.src.includes(l.nightBgC)) return true;
+    if (l.nightBgTorso && bgImg.src.includes(l.nightBgTorso)) return true;
+    return false;
+  }
+
   let nightBgRect = null;
   let nightBgMask = null, nightBgMaskSrc = null;
   function nightRevealBackgroundLights(dc) {
     if (!nightBgRect || !bgImg || !bgImg.naturalWidth) return;
-    if (!bgImg.src.endsWith(level().nightBg.split('?')[0]) && !bgImg.src.includes(level().nightBg)) return;
+    if (!nightIsBackground()) return;
     if (nightBgMaskSrc !== bgImg) {
       nightBgMaskSrc = bgImg;
       nightBgMask = null;
@@ -15996,7 +16026,7 @@
   let nightSceneryLayer = null;
   function drawNightSceneryLights() {
     const cfg = level().nightSceneryLight;
-    if (!cfg || !nightBgRect || !bgImg || !bgImg.naturalWidth || !bgImg.src.includes(level().nightBg)) return;
+    if (!cfg || !nightBgRect || !bgImg || !bgImg.naturalWidth || !nightIsBackground()) return;
     const b = cfg.bounds;
     const iw = bgImg.naturalWidth, ih = bgImg.naturalHeight;
     if (!nightSceneryCache || nightSceneryCache.img !== bgImg || nightSceneryCache.cfg !== cfg) {
@@ -16007,6 +16037,21 @@
       const g = c.getContext('2d');
       g.drawImage(bgImg, x0, y0, w, h, 0, 0, w, h);
 
+      if (cfg.glows) {
+        // Reusable static moonlight and scenery lamps, cached per background.
+        g.clearRect(0, 0, w, h);
+        const selected = (cfg.byBg && Object.keys(cfg.byBg).find(k => bgImg.src.split('?')[0].endsWith(k)));
+        const glows = selected ? cfg.byBg[selected] : cfg.glows;
+        for (const [gx, gy, radius, color, alpha] of glows) {
+          const px = gx * iw - x0, py = gy * ih - y0, rr = radius * iw;
+          const gr = g.createRadialGradient(px, py, 0, px, py, rr);
+          gr.addColorStop(0, 'rgba(' + color + ',' + alpha + ')');
+          gr.addColorStop(.35, 'rgba(' + color + ',' + (alpha * .42) + ')');
+          gr.addColorStop(1, 'rgba(' + color + ',0)');
+          g.fillStyle = gr;
+          g.fillRect(px - rr, py - rr, rr * 2, rr * 2);
+        }
+      } else {
       // Soft mask reveals the nearby car and road in the headlight pool.
       const mask = document.createElement('canvas');
       mask.width = w; mask.height = h;
@@ -16035,6 +16080,7 @@
         pool(g, led[0], led[1], .045, .019, cfg.color, .25);
         pool(g, led[0], led[1], .027, .0045, cfg.color, .65);
       }
+      }
       // Taper every edge so the patch never has a visible boundary.
       g.globalCompositeOperation = 'destination-in';
       g.fillStyle = 'rgba(0,0,0,1)';
@@ -16055,7 +16101,7 @@
     const r = nightBgRect;
     const x = r.dx + b[0] * r.dw, y = r.dy + b[1] * r.dh;
     const w = (b[2] - b[0]) * r.dw, h = (b[3] - b[1]) * r.dh;
-    const scale = Math.min(1, dpr || 1);
+    const scale = cfg.glows ? Math.min(.5, dpr || 1) : Math.min(1, dpr || 1);
     const cw = Math.max(1, Math.ceil(w * scale)), ch = Math.max(1, Math.ceil(h * scale));
     if (!nightSceneryLayer) nightSceneryLayer = document.createElement('canvas');
     if (nightSceneryLayer.width !== cw || nightSceneryLayer.height !== ch) {

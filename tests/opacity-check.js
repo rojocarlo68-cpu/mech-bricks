@@ -12,9 +12,23 @@ const HOOK = String.raw`window.OP={
    if(sa && sa.vis && sa.vis[f])saSetFrame(f);
    // Put Level 2 and 3 in front of the bright headlights.
    if(level().nightSceneryLight && nightBgRect){
-     const r=nightBgRect, target=r.dx+.48*r.dw;
+     const r=nightBgRect, cfg=level().nightSceneryLight;
+     const glow=cfg.glows&&cfg.glows[0];
+     const target=r.dx+(glow?glow[0]:.48)*r.dw;
      const center=originX+cols*cellScreen/2;
      structureDX=target-center;
+     if(glow){
+       structureDY=r.dy+glow[1]*r.dh-(originY+rows*cellScreen/2);
+       // Keep the complete robot inside the viewport so its interior can be sampled.
+       const rw=cols*cellScreen,rh=rows*cellScreen;
+       const clampAxis=(offset,origin,size,limit)=>{
+         const lo=8-origin,hi=limit-8-size-origin;
+         if(lo>hi)return limit/2-size/2-origin;
+         return Math.max(lo,Math.min(hi,offset));
+       };
+       structureDX=clampAxis(structureDX,originX,rw,W);
+       structureDY=clampAxis(structureDY,originY,rh,H);
+     }
    }
    draw();draw();
    return {level:level().id,night:nightActive(),frame:sa&&sa.active};
@@ -183,7 +197,7 @@ module.exports={HOOK,assertOpaque,open};
 
 if(require.main===module)(async()=>{
  const levels=process.argv.slice(2).map(Number).filter(Boolean);
- if(!levels.length)levels.push(1,2,3);
+ if(!levels.length)levels.push(1,2,3,4);
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',args:['--no-sandbox']});
  let failed=false;
  try{
