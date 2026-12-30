@@ -140,6 +140,15 @@ const HOOK = String.raw`window.OP={
          if(structures.length)eachStructure(()=>drawStructureLayer());
          else drawStructureLayer();
        }
+       else if(level().id===6 && hd && hd.staticImage){
+         eachStructure(()=>{
+           if(!hd || !hd.staticImage)return;
+           m.save();
+           m.translate(structureDX,structureDY);
+           m.drawImage(hd.frames[0],originX,originY,cols*cellScreen,rows*cellScreen);
+           m.restore();
+         });
+       }
        else if(hd && hd.frames && sa){
          // Independent reference: original source texture for this pose.
          const f=sa.active;
@@ -212,7 +221,29 @@ const HOOK = String.raw`window.OP={
    draw();
    return {chunks:hd.chunks.length,frags:hd.frags.length};
  },
- debris(){
+    async l6Secondary(kind){
+     clearL6Timers();
+     structures=[];
+     if(kind==='rooks'){
+       l6Phase='rooks';l6RookStarted=true;bgImg=bgImgB;
+       structures.push(await spawnL6Rook({side:'left'}));
+       structures.push(await spawnL6Rook({side:'right'}));
+     }else{
+       l6Phase='chess';bgImg=bgImgC;
+       structures.push(await spawnL6Knight({src:'mech-level6-knight.png',side:'left'}));
+       structures.push(await spawnL6Knight({src:'mech-level6-knight2.png',side:'right'}));
+     }
+     structures.forEach((st,i)=>{
+       applyStructure(st);
+       structureDX=W*(i+1)/(structures.length+1)-(originX+cols*cellScreen/2);
+       structureDY=0;jumpPhase='ground';applyStructureOffset();writeBackStructure(st);
+     });
+     applyStructure(structures[0]);
+     paused=true;particles=[];nightFlashes=[];
+     if(typeof elecReset==='function')elecReset();
+     draw();draw();
+   },
+   debris(){
    const chunks=hd.chunks.filter(c=>c.state==='fall');
    const deb=hdEnsureDebris(),dc=deb.getContext('2d');
    for(const c of chunks){
@@ -281,6 +312,12 @@ if(require.main===module)(async()=>{
       await check('debris');
       await page.evaluate(()=>OP.debris());
       await check('debris');
+    }
+    if(lv===6&&process.env.L6_SECONDARY!=='0'){
+      for(const kind of ['rooks','knights']){
+        await page.evaluate(kind=>OP.l6Secondary(kind),kind);
+        await check('robot');
+      }
     }
     if(errors.length){failed=true;console.error('errors',lv,mode,errors);}
    }catch(e){failed=true;console.error('['+lv+' '+mode+']',e.stack||e);}

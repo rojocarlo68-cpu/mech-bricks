@@ -167,11 +167,21 @@
     },
     {
       id: 6, name: 'Nivel 6', mech: 'mech-level6.png', bg: 'bg-level6.jpg', bgB: 'bg-level6b.jpg', bgC: 'bg-level6c.jpg',
+      nightBgExtend: true,
+      nightBg: 'bg-level6-night.webp?v=147', nightBgB: 'bg-level6b-night.webp?v=147', nightBgC: 'bg-level6c-night.webp?v=147',
+      hdBricks: true, electrical: true, nightBgReveal: .34,
+      nightSceneryLight: {
+        bounds: [0, .60, 1, .90],
+        glows: [[.20, .765, .075, '145,175,235', .12], [.80, .735, .075, '145,175,235', .12], [.50, .715, .075, '145,175,235', .10]]
+      },
+      nightLamps: [
+        { color: '255,45,30', pos: [[590, 629], [687, 639], [484, 660], [582, 622]] }
+      ],
       spriteAnim: true,
       animMode: 'hopper',
       anchorMode: 'ground',
       animFrames: [
-        { src: 'mech-level6.png?v=114',        offsetX: 80, offsetY: 15 },
+        { src: 'mech-level6.png?v=114', hdSrc: 'mech-level6-hd.webp?v=147', offsetX: 80, offsetY: 15 },
         { src: 'mech-level6-lean-r.png?v=114', offsetX: 0,  offsetY: 0 },
         { src: 'mech-level6-lean-l.png?v=114', offsetX: 0,  offsetY: 0 },
         { src: 'mech-level6-guard.png?v=114',  offsetX: 0,  offsetY: 0 },
@@ -301,7 +311,7 @@
   }
   function elecAnchor(br) {
     let ax = 0.5, ay = 0.5;
-    if (hdEnabled() && hd.maps && hd.maps[sa.active] && br.ix != null) {
+    if (hdEnabled() && sa && hd.maps && hd.maps[sa.active] && br.ix != null) {
       const m = hd.maps[sa.active];
       const x0 = hd.ex[br.ix], x1 = hd.ex[br.ix + 1];
       const y0 = hd.ey[br.iy], y1 = hd.ey[br.iy + 1];
@@ -1953,6 +1963,18 @@
         c.drawImage(img, 0, 0, w, h);
         imgData = c.getImageData(0, 0, w, h).data;
         imgW = w; imgH = h;
+        if (level().id === 6 && level().hdBricks && /^mech-level6-(rook|knight|knight2)\.png$/.test(src)) {
+          const visual = loadImg(src.replace('.png', '-hd.webp?v=147'));
+          visual.then(repaired => {
+            l6LastStaticImage = { img: repaired, src, w, h };
+            resolve();
+          }).catch(() => {
+            l6LastStaticImage = { img, src, w, h };
+            resolve();
+          });
+          return;
+        }
+        if (level().id === 6 && level().hdBricks) l6LastStaticImage = { img, src, w, h };
         resolve();
       };
       img.onerror = reject;
@@ -3007,6 +3029,11 @@
 
   function applyStructure(S) {
     if (!S) return;
+    if (level().id === 6 && S.hd) {
+      hd = S.hd;
+      nightMultiOff = S.nightLampsOff;
+      hdSupportDirty = !!S.hdSupportDirty;
+    }
     bricks = S.bricks;
     grid = S.grid;
     cols = S.cols;
@@ -3037,6 +3064,11 @@
 
   function writeBackStructure(S) {
     if (!S) return;
+    if (level().id === 6 && S.hd) {
+      S.hd = hd;
+      S.nightLampsOff = nightMultiOff;
+      S.hdSupportDirty = hdSupportDirty;
+    }
     S.bricks = bricks;
     S.grid = grid;
     S.cols = cols;
@@ -3715,6 +3747,16 @@
     applyStructureOffset();
 
     const S = captureStructure();
+    if (level().id === 6 && level().hdBricks) {
+      S.hd = hdCreateL6Structure(useSA);
+      S.nightLampsOff = [];
+      S.hdSupportDirty = false;
+      if (S.hd) {
+        hd = S.hd;
+        nightMultiOff = S.nightLampsOff;
+        hdSupportDirty = false;
+      }
+    }
     return S;
   }
 
@@ -3737,7 +3779,7 @@
     hint.classList.add('show');
     hint.innerHTML = '<strong>¿Qué…?</strong><span>Volteas la mirada…</span>';
     try {
-      if (!bgImgB && level().bgB) bgImgB = await loadBgSrc(level().bgB);
+      if (!bgImgB && level().bgB) bgImgB = await loadBgSrc(nightActive() && level().nightBgB ? level().nightBgB : level().bgB);
     } catch (e) {
       console.warn('bg-level6b', e);
     }
@@ -4045,7 +4087,7 @@
     hint.classList.add('show');
     hint.innerHTML = '<strong>¿Otra vez…?</strong><span>Volteas la mirada…</span>';
     try {
-      if (!bgImgC && level().bgC) bgImgC = await loadBgSrc(level().bgC);
+      if (!bgImgC && level().bgC) bgImgC = await loadBgSrc(nightActive() && level().nightBgC ? level().nightBgC : level().bgC);
     } catch (e) {
       console.warn('bg-level6c', e);
     }
@@ -10952,6 +10994,12 @@
   };
 
   function buildLevel() {
+    if (level().id === 6 && level().hdBricks && l6BaseFrames) {
+      const base = l6BaseFrames;
+      hd = hdNewState(base.frames, base.vw, base.vh);
+      l6BaseFrames = hd;
+      hdSupportDirty = false;
+    }
     elecReset();
     nightFlashes = [];
     nightVisorOff = false;
@@ -13099,6 +13147,11 @@
     const flying = !!(level().fly);
     // Todos los niveles: caen y desaparecen al suelo (sin amontonar) para aliviar carga
     const despawnAtGround = true;
+    if (hdSkyLevel()) {
+      for (const br of bricks) {
+        if (br.alive && br.settled) { br.settled = false; br.falling = true; }
+      }
+    }
     // Cabeza / resto armadura L8: escombros se borran al instante (evita freeze)
     if (level().queenBoss && (l8Phase === 'head' || (l8Phase === 'torso' && l8TorsoStage === 'armor'))) {
       let any = false;
@@ -13128,7 +13181,7 @@
       if (flying) {
         br.vx += (Math.random() - 0.5) * 0.04 * step;
         // Desaparecen al salir de pantalla (no hay suelo)
-        if (br.y > H + 40 || br.x < -80 || br.x > W + 80) {
+        if (hdSkyLevel() ? br.y > H + 40 : (br.y > H + 40 || br.x < -80 || br.x > W + 80)) {
           br.alive = false;
           br.falling = false;
           drawBrickToLayer(br);
@@ -14605,7 +14658,149 @@
   const hdImgCache = {};
   let hd = null;
   let hdSupportDirty = false;
-  function hdEnabled() { return !!(level().hdBricks && level().spriteAnim && sa && !sa.dual && hd && hd.frames && hd.frames.length); }
+  function hdEnabled() {
+    if (level().id === 6 && level().hdBricks && hd && hd.staticImage) return true;
+    return !!(level().hdBricks && level().spriteAnim && sa && !sa.dual && hd && hd.frames && hd.frames.length);
+  }
+
+  let l6BaseFrames = null;
+  let l6LastStaticImage = null;
+  let l6StaticGlow = null;
+  const l6StaticImageCache = {};
+  function hdNewState(frames, vw, vh) {
+    return { frames, vw, vh, lid: level().id, layers: [], sig: [], origVis: null, maps: [], cellOf: null, stamp: 0, chunks: [], frags: [], debris: null };
+  }
+  function hdCreateL6Structure(useSA) {
+    if (useSA) {
+      const imgs = hdImgCache[level().id];
+      if (!imgs) return null;
+      // Share source textures, but keep damage layers and falling pieces independent.
+      let source = hd && !hd.staticImage && hd.lid === level().id ? hd : null;
+      if (!source) {
+        for (const st of structures) if (st.hd && !st.hd.staticImage) { source = st.hd; break; }
+      }
+      if (!source) source = l6BaseFrames;
+      const vw = level().animVirtW, vh = level().animVirtH;
+      let frames = source && source.frames;
+      if (!frames) {
+        frames = imgs.map((img, i) => {
+          const cv = document.createElement('canvas'); cv.width = vw; cv.height = vh;
+          const d = level().animFrames[i];
+          cv.getContext('2d').drawImage(img, d.offsetX || 0, d.offsetY || 0);
+          hdMakeOpaque(cv);
+          return cv;
+        });
+      }
+      const state = hdNewState(frames, vw, vh);
+      state.origVis = sa.vis.map(v => v.slice());
+      if (source && source.maps && source.maps.length && source.mapCols === cols && source.mapRows === rows) {
+        state.maps = source.maps; state.ex = source.ex; state.ey = source.ey;
+      }
+      state.mapCols = cols; state.mapRows = rows;
+      return state;
+    }
+    const loaded = l6LastStaticImage;
+    if (!loaded) return null;
+    const vw = Math.ceil(cols * cell), vh = Math.ceil(rows * cell);
+    const key = loaded.src + ':' + vw + ':' + vh;
+    let cv = l6StaticImageCache[key];
+    if (!cv) {
+      cv = document.createElement('canvas'); cv.width = vw; cv.height = vh;
+      cv.getContext('2d').drawImage(loaded.img, 0, 0, loaded.w, loaded.h);
+      hdMakeOpaque(cv);
+      l6StaticImageCache[key] = cv;
+    }
+    const state = hdNewState([cv], vw, vh);
+    state.staticImage = true;
+    state.ex = [0]; state.ey = [0];
+    const defs = loaded.src.includes('rook') ? [[513.1 / 1025, 617 / 1373]] :
+      loaded.src.includes('knight2') ? [[406.9 / 950, 243.9 / 1526], [365.7 / 950, 744.6 / 1526]] :
+      [[541.4 / 948, 244.7 / 1526], [581.6 / 948, 743.9 / 1526]];
+    state.lamps = defs.map(([u, v]) => {
+      const ix = Math.floor(u * loaded.w / cell), iy = Math.floor(v * loaded.h / cell);
+      const id = grid[iy * cols + ix];
+      return { u: u * loaded.w / vw, v: v * loaded.h / vh, br: id >= 0 ? bricks[id] : null };
+    });
+    // Assign repaired visual cells to the nearest collision brick without changing gameplay.
+    const N = cols * rows;
+    const owners = new Int32Array(N).fill(-1);
+    const queue = new Int32Array(N);
+    let head = 0, tail = 0;
+    for (let i = 0; i < N; i++) {
+      if (grid[i] >= 0) { owners[i] = grid[i]; queue[tail++] = i; }
+    }
+    while (head < tail) {
+      const k = queue[head++], x = k % cols, y = (k / cols) | 0;
+      const visit = n => {
+        if (owners[n] < 0) { owners[n] = owners[k]; queue[tail++] = n; }
+      };
+      if (x > 0) visit(k - 1);
+      if (x + 1 < cols) visit(k + 1);
+      if (y > 0) visit(k - cols);
+      if (y + 1 < rows) visit(k + cols);
+    }
+    const extra = new Map();
+    const data = cv.getContext('2d').getImageData(0, 0, vw, vh).data;
+    for (let k = 0; k < N; k++) {
+      if (grid[k] >= 0 || owners[k] < 0) continue;
+      const ix = k % cols, iy = (k / cols) | 0;
+      let visible = false;
+      const xa = Math.floor(ix * cell), xb = Math.min(vw, Math.ceil((ix + 1) * cell));
+      const ya = Math.floor(iy * cell), yb = Math.min(vh, Math.ceil((iy + 1) * cell));
+      for (let y = ya; y < yb && !visible; y++) for (let x = xa; x < xb; x++) {
+        if (data[(y * vw + x) * 4 + 3]) { visible = true; break; }
+      }
+      if (!visible) continue;
+      const id = owners[k], br = bricks[id];
+      if (!extra.has(br)) extra.set(br, []);
+      extra.get(br).push({ ix, iy });
+    }
+    state.extraCells = extra;
+    return state;
+  }
+
+  function hdStaticLayer() {
+    let hash = 0, missing = 0;
+    for (let i = 0; i < bricks.length; i++) {
+      const br = bricks[i];
+      if (!br.alive || br.falling || br.settled) { missing++; hash = (hash * 31 + i + 1) | 0; }
+    }
+    const key = hdGeomKey() + ':' + missing + ':' + hash;
+    const cv = hdEnsureLayer(0);
+    if (hd.staticKey === key && hd.staticLayer === cv) return cv;
+    const lc = cv.getContext('2d');
+    lc.save();
+    lc.setTransform(1, 0, 0, 1, 0, 0);
+    lc.globalAlpha = 1; lc.globalCompositeOperation = 'source-over';
+    lc.clearRect(0, 0, cv.width, cv.height);
+    lc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    lc.drawImage(hd.frames[0], originX, originY, cols * cellScreen, rows * cellScreen);
+    lc.globalCompositeOperation = 'destination-out';
+    lc.fillStyle = '#000';
+    for (const br of bricks) {
+      if (br.alive && !br.falling && !br.settled) continue;
+      for (const c of brickCells(br)) {
+        lc.fillRect(originX + c.ix * cellScreen - .25, originY + c.iy * cellScreen - .25, cellScreen + .5, cellScreen + .5);
+      }
+      for (const c of (hd.extraCells && hd.extraCells.get(br)) || []) {
+        lc.fillRect(originX + c.ix * cellScreen - .25, originY + c.iy * cellScreen - .25, cellScreen + .5, cellScreen + .5);
+      }
+    }
+    lc.restore();
+    hd.staticKey = key; hd.staticLayer = cv;
+    return cv;
+  }
+
+  function l6StaticLampPoints() {
+    if (!hd || !hd.staticImage || level().id !== 6) return [];
+    const out = [];
+    for (const l of hd.lamps) {
+      const b = l.br;
+      if (!b || !b.alive || b.falling || b.settled) continue;
+      out.push({ x: originX + l.u * cols * cellScreen + structureDX, y: originY + l.v * rows * cellScreen + structureDY });
+    }
+    return out;
+  }
 
   function hdMakeOpaque(cv) {
     const c = cv.getContext('2d');
@@ -14651,6 +14846,7 @@
       return cv;
     });
     hd = { frames, vw, vh, lid, layers: [], sig: [], origVis: null, maps: [], cellOf: null, stamp: 0, chunks: [], frags: [], debris: null };
+    if (lid === 6) l6BaseFrames = hd;
   }
 
   function hdHash(ix, iy, salt) {
@@ -15169,6 +15365,7 @@
   }
 
   function hdLayerForActive() {
+    if (hd && hd.staticImage) return hdStaticLayer();
     const f = sa.active;
     const cv = hdPrepareFrame(f);
     if (hd.jobs[f]) hdRunJob(f, null);
@@ -15178,6 +15375,22 @@
 
   // ─── Level 1 HD: detached groups fall as one rigid chunk, break only on the ground ───
   function hdFlushSupport() {
+    if (level().id === 6 && structures.length && hd) {
+      l6SyncSupport();
+      if (structures.some(st => st.hdSupportDirty)) {
+        l6ForStructures(st => {
+          if (hdSupportDirty) {
+            hdSupportDirty = false;
+            recomputeSupport();
+          }
+          st.hdSupportDirty = hdSupportDirty;
+        });
+      }
+      const current = structures.find(st => st.hd === hd);
+      if (current) hdSupportDirty = !!current.hdSupportDirty;
+      else if (hdSupportDirty) { hdSupportDirty = false; recomputeSupport(); }
+      return;
+    }
     if (!hdSupportDirty) return;
     hdSupportDirty = false;
     recomputeSupport();
@@ -15228,7 +15441,11 @@
     }
     if (!pending.length) return;
     const byCell = new Map();
-    for (const br of pending) byCell.set(br.iy * cols + br.ix, br);
+    for (const br of pending) {
+      if (hd.staticImage) {
+        for (const c of brickCells(br)) byCell.set(c.iy * cols + c.ix, br);
+      } else byCell.set(br.iy * cols + br.ix, br);
+    }
     const seen = new Set();
     const frame = sa ? sa.active : 0;
     for (const start of pending) {
@@ -15245,6 +15462,16 @@
           if (!nb || seen.has(nb)) continue;
           seen.add(nb);
           stack.push(nb);
+        }
+        if (hd.staticImage && cur.cells) {
+          for (const c of cur.cells) {
+            for (const [dx, dy] of nbs) {
+              const nx = c.ix + dx, ny = c.iy + dy;
+              if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+              const nb = byCell.get(ny * cols + nx);
+              if (nb && !seen.has(nb)) { seen.add(nb); stack.push(nb); }
+            }
+          }
         }
       }
       hdSpawnChunk(group, frame);
@@ -15312,7 +15539,7 @@
     };
     for (const br of group) br.hdChunk = chunk;
     hd.chunks.push(chunk);
-    if (!tiny) hdPlanFragments(chunk);
+    if (!tiny && !hdSkyLevel()) hdPlanFragments(chunk);
     if (tiny) {
       spawnDust(gcx, gcy, 'rgb(150,120,90)', 8, { spread: 1.4, up: 0.6, jitter: 8 });
     }
@@ -15445,11 +15672,97 @@
     chunk.state = 'split';
   }
 
+  function hdSkyLevel() {
+    const l = level();
+    return !!(l.fly || l.sky || l.nightBgCover);
+  }
+
+  function hdReleaseSkyDebris() {
+    if (!hd || !hdSkyLevel() || !hd.debris) return;
+    const deb = hd.debris;
+    hd.debris = null;
+    const d = deb.getContext('2d').getImageData(0, 0, deb.width, deb.height).data;
+    let x0 = deb.width, y0 = deb.height, x1 = -1, y1 = -1;
+    for (let y = 0; y < deb.height; y++) for (let x = 0; x < deb.width; x++) {
+      if (d[(y * deb.width + x) * 4 + 3] === 0) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+    if (x1 < x0 || y1 < y0) return;
+    const pw = x1 - x0 + 1, ph = y1 - y0 + 1;
+    const cv = document.createElement('canvas');
+    cv.width = pw; cv.height = ph;
+    cv.getContext('2d').drawImage(deb, x0, y0, pw, ph, 0, 0, pw, ph);
+    const sw = pw * W / deb.width, sh = ph * H / deb.height;
+    if (!hd.frags) hd.frags = [];
+    hd.frags.push({
+      sprite: cv, sw, sh,
+      cx: (x0 + pw / 2) * W / deb.width,
+      cy: (y0 + ph / 2) * H / deb.height,
+      ox: sw / 2, oy: sh / 2, bottomOff: sh / 2,
+      vx: .12, vy: .15, angle: 0, av: .002,
+      bounces: 0, settled: false, members: []
+    });
+  }
+
+  function hdSkyOffscreen(o) {
+    const angle = o.angle || 0;
+    const ox = o.ox != null ? o.ox : o.sw / 2;
+    const oy = o.oy != null ? o.oy : o.sh / 2;
+    const c = Math.cos(angle), sn = Math.sin(angle);
+    let top = Infinity;
+    for (const x of [-ox, o.sw - ox]) for (const y of [-oy, o.sh - oy]) {
+      top = Math.min(top, o.cy + sn * x + c * y);
+    }
+    return top > H + 24;
+  }
+
+  function hdUpdateSkyChunks(dt) {
+    hdReleaseSkyDebris();
+    const step = dt * 60;
+    const finish = members => {
+      for (const br of members || []) { br.alive = false; br.falling = false; br.settled = false; br.hdChunk = null; }
+    };
+    for (const chunk of hd.chunks) {
+      if (chunk.state !== 'fall') continue;
+      chunk.age += dt;
+      chunk.alpha = 1;
+      if (chunk.skyDrift == null) {
+        const dir = chunk.av < 0 ? -1 : 1;
+        chunk.skyDrift = dir * (.35 + Math.random() * .55);
+        chunk.skySpin = dir * (.45 + Math.random() * .65);
+      }
+      chunk.vy += G * step;
+      chunk.cy += chunk.vy * step;
+      chunk.cx += (chunk.vx + chunk.skyDrift) * step;
+      chunk.angle += chunk.skySpin * dt;
+      if (hdSkyOffscreen(chunk)) { finish(chunk.members); chunk.state = 'done'; }
+    }
+    for (const f of hd.frags) {
+      f.settled = false;
+      f.vy += G * step;
+      f.cy += f.vy * step;
+      f.cx += f.vx * step;
+      f.angle += f.av * step;
+      if (hdSkyOffscreen(f)) { finish(f.members); f.removed = true; }
+    }
+    hd.chunks = hd.chunks.filter(c => {
+      if (c.state === 'done') return false;
+      if (c.state === 'split') return c.members.some(br => br.alive && br.falling);
+      return true;
+    });
+    hd.frags = hd.frags.filter(f => !f.removed);
+    return true;
+  }
+
   function hdUpdateChunks(dt) {
     if (!hdChunkLevel()) return false;
     hdGroupFalling();
     if (!hd.chunks) hd.chunks = [];
     if (!hd.frags) hd.frags = [];
+    if (hdSkyLevel()) return hdUpdateSkyChunks(dt);
     const step = dt * 60;
     for (const chunk of hd.chunks) {
       if (chunk.state !== 'fall') continue;
@@ -15788,6 +16101,16 @@
         }
       }
     }
+    if (nightActive() && level().nightBgExtend && nightIsBackground() && dy + dh < H + 12) {
+      const floor = anchoredRoadExtension();
+      if (floor) {
+        ctx.drawImage(floor.canvas, dx, dy + dh - 3, dw, dh * .5 + 3);
+        if (dy + dh * 1.5 < H + 12) {
+          ctx.fillStyle = floor.color;
+          ctx.fillRect(dx, dy + dh * 1.5 - 1, dw, H - (dy + dh * 1.5) + 25);
+        }
+      }
+    }
     ctx.drawImage(bgImg, dx, dy, dw, dh);
     if (nightActive()) nightBgRect = { dx, dy, dw, dh };
     // L6 head-turn: ruined corridor wipes in from the right (looking right)
@@ -15823,6 +16146,12 @@
     ctx.drawImage(bgImg, dx + Math.sin(bgT * 0.06) * 6, dy - 4, dw, dh);
     ctx.globalAlpha = 0.06;
     ctx.drawImage(bgImg, dx - 8, dy + 3, dw, dh);
+    if (nightActive() && level().nightBgExtend && nightIsBackground() && dy + dh < H + 12 && anchoredRoadCache && anchoredRoadCache.img === bgImg) {
+      ctx.globalAlpha = .10;
+      ctx.drawImage(anchoredRoadCache.canvas, dx + Math.sin(bgT * .06) * 6, dy + dh - 7, dw, dh * .5 + 3);
+      ctx.globalAlpha = .06;
+      ctx.drawImage(anchoredRoadCache.canvas, dx - 8, dy + dh, dw, dh * .5 + 3);
+    }
     ctx.restore();
 
     // Vineta ligera (no tapa tanto el suelo)
@@ -16068,11 +16397,21 @@
       const sc = dc.canvas.nightScale;
       dc.globalAlpha = 1;
       dc.drawImage(nightBgMask, nightBgRect.dx * sc, nightBgRect.dy * sc, nightBgRect.dw * sc, nightBgRect.dh * sc);
+      if (level().nightBgExtend) {
+        const bottom = nightBgRect.dy + nightBgRect.dh;
+        if (bottom < H + 24) {
+          dc.globalAlpha = level().nightBgReveal || 0;
+          dc.fillStyle = '#fff';
+          dc.fillRect(nightBgRect.dx * sc, (bottom - 1) * sc, nightBgRect.dw * sc, (H + 48 - bottom + 1) * sc);
+          dc.globalAlpha = 1;
+        }
+      }
     }
   }
   // Static scenery lights, pre-rendered once. The robot and falling pieces mask them out.
   let nightSceneryCache = null;
   let nightSceneryLayer = null;
+  let nightSceneryMask = null;
   function drawNightSceneryLights() {
     const cfg = level().nightSceneryLight;
     if (!cfg || !nightBgRect || !bgImg || !bgImg.naturalWidth || !nightIsBackground()) return;
@@ -16169,7 +16508,30 @@
       lc.save();
       lc.setTransform(cw / w, 0, 0, ch / h, -x * cw / w, -y * ch / h);
       lc.globalCompositeOperation = 'destination-out';
-      drawRobotOccluders();
+      if (cfg.glows) {
+        // Draw scenery-light occlusion into its own mask and expand it slightly,
+        // preventing filtered edges from bleeding over the robot.
+        if (!nightSceneryMask) nightSceneryMask = document.createElement('canvas');
+        const mk = nightSceneryMask;
+        if (mk.width !== cw || mk.height !== ch) { mk.width = cw; mk.height = ch; }
+        const mc = mk.getContext('2d');
+        mc.setTransform(1, 0, 0, 1, 0, 0);
+        mc.globalAlpha = 1; mc.globalCompositeOperation = 'source-over';
+        mc.clearRect(0, 0, cw, ch);
+        mc.setTransform(cw / w, 0, 0, ch / h, -x * cw / w, -y * ch / h);
+        try {
+          ctx = mc;
+          drawRobotOccluders();
+          mc.setTransform(1, 0, 0, 1, 0, 0);
+          // Strengthen partially covered pixels.
+        } finally { ctx = lc; }
+        lc.save();
+        lc.setTransform(1, 0, 0, 1, 0, 0);
+        lc.globalAlpha = 1;
+        lc.globalCompositeOperation = 'destination-out';
+        for (const [ox, oy] of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]) lc.drawImage(mk, ox, oy);
+        lc.restore();
+      } else drawRobotOccluders();
       lc.globalCompositeOperation = 'destination-out';
       lc.fillStyle = '#000';
       for (const o of bombs) {
@@ -16339,8 +16701,10 @@
     nightMultiState = null;
   }
   function nightMultiGet() {
+    if (hd && hd.staticImage) return null;
     const defs = level().nightLamps;
     if (!defs || !bricks || !bricks.length) return null;
+    if (level().id === 6 && hd && hd.nightLamps) nightMultiState = hd.nightLamps;
     if (!nightMultiState || nightMultiState.bricks !== bricks || nightMultiState.defs !== defs || nightMultiState.hd !== hd) {
       const vw = level().animVirtW || 980, vh = level().animVirtH || 1168;
       const lamps = defs.map((d, index) => {
@@ -16363,6 +16727,7 @@
         return { d, index, frames, glow: c, surfaces: [] };
       });
       nightMultiState = { bricks, defs, hd, lamps };
+      if (level().id === 6 && hd) hd.nightLamps = nightMultiState;
     }
     return nightMultiState.lamps;
   }
@@ -16441,7 +16806,61 @@
     }
     return m.canvas;
   }
+  function l6ForStructures(fn) {
+    if (level().id === 6 && structures.length) {
+      const prev = captureStructure();
+      prev.hd = hd;
+      prev.nightLampsOff = nightMultiOff;
+      prev.hdSupportDirty = hdSupportDirty;
+      if (!prev.hd) { fn(null); return; }
+      try {
+        for (const st of structures) {
+          applyStructure(st);
+          fn(st);
+        }
+      } finally { applyStructure(prev); }
+    } else fn(null);
+  }
+
+  function l6SyncSupport() {
+    if (level().id !== 6 || !structures.length || !hd) return;
+    const st = structures.find(st => st.hd === hd);
+    if (st) st.hdSupportDirty = !!hdSupportDirty;
+  }
+
+  function drawL6StaticLampOverlay() {
+    l6ForStructures(() => {
+      const points = l6StaticLampPoints();
+      if (!points.length) return;
+      if (!l6StaticGlow) {
+        l6StaticGlow = document.createElement('canvas');
+        l6StaticGlow.width = l6StaticGlow.height = 64;
+        const g = l6StaticGlow.getContext('2d');
+        const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+        gr.addColorStop(0, 'rgba(255,65,40,.95)');
+        gr.addColorStop(.25, 'rgba(255,45,30,.45)');
+        gr.addColorStop(1, 'rgba(255,35,25,0)');
+        g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+      }
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = .75 * nightSoftLampPulse();
+      for (const q of points) ctx.drawImage(l6StaticGlow, q.x - 12, q.y - 12, 24, 24);
+      ctx.restore();
+    });
+  }
+
   function nightMultiLights(dc) {
+    if (level().id === 6 && structures.length) {
+      l6ForStructures(() => {
+        nightMultiLightsCurrent(dc);
+        for (const q of l6StaticLampPoints()) nightPunch(dc, q.x, q.y, 30, .58 * nightSoftLampPulse());
+      });
+      return;
+    }
+    nightMultiLightsCurrent(dc);
+  }
+  function nightMultiLightsCurrent(dc) {
     const lamps = nightMultiGet();
     if (!lamps) return;
     const pulse = nightSoftLampPulse();
@@ -16451,6 +16870,14 @@
     }
   }
   function nightMultiOverlay() {
+    if (level().id === 6 && structures.length) {
+      l6ForStructures(() => nightMultiOverlayCurrent());
+      drawL6StaticLampOverlay();
+      return;
+    }
+    nightMultiOverlayCurrent();
+  }
+  function nightMultiOverlayCurrent() {
     const lamps = nightMultiGet();
     if (!lamps) return;
     const pulse = nightSoftLampPulse();
@@ -17078,12 +17505,12 @@
         bgImg = img;
         const loads = [];
         if (level().bgB) {
-          loads.push(loadBgSrc(level().bgB).then((b) => { bgImgB = b; }).catch(() => {}));
+          loads.push(loadBgSrc(nightActive() && level().nightBgB ? level().nightBgB : level().bgB).then((b) => { bgImgB = b; }).catch(() => {}));
         } else {
           bgImgB = null;
         }
         if (level().bgC) {
-          loads.push(loadBgSrc(level().bgC).then((c) => { bgImgC = c; }).catch(() => {}));
+          loads.push(loadBgSrc(nightActive() && level().nightBgC ? level().nightBgC : level().bgC).then((c) => { bgImgC = c; }).catch(() => {}));
         } else {
           bgImgC = null;
         }
