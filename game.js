@@ -6347,9 +6347,11 @@
           br.color = `rgb(${cArr[c3]},${cArr[c3 + 1]},${cArr[c3 + 2]})`;
         }
       }
-      for (let f = 0; f < layers.length; f++) {
-        const lc = layers[f].getContext('2d');
-        lc.clearRect(br.baseX - 0.5, br.baseY - 0.5, br.w + 1.0, br.h + 1.0);
+      if (!hdChunkLevel()) {
+        for (let f = 0; f < layers.length; f++) {
+          const lc = layers[f].getContext('2d');
+          lc.clearRect(br.baseX - 0.5, br.baseY - 0.5, br.w + 1.0, br.h + 1.0);
+        }
       }
       return;
     }
@@ -6426,8 +6428,10 @@
     const vm = sa.vis[f];
     if (!vm || !vm[br.key]) return;
     vm[br.key] = 0;
-    const lc = sa.layers[f].getContext('2d');
-    lc.clearRect(br.baseX - 0.5, br.baseY - 0.5, br.w + 1.0, br.h + 1.0);
+    if (!hdChunkLevel()) {
+      const lc = sa.layers[f].getContext('2d');
+      lc.clearRect(br.baseX - 0.5, br.baseY - 0.5, br.w + 1.0, br.h + 1.0);
+    }
   }
 
   /** Soporte estructural / colapso en torre para mech animado por spritesheet:
@@ -6624,10 +6628,34 @@
       }
     }
 
+    const l1Fast = !!(level().hdBricks && hdChunkLevel());
+    let adj = null;
+    if (l1Fast) {
+      if (!hd.adj || hd.adjN !== n) {
+        const cell = new Int32Array(cols * rows).fill(-1);
+        for (let i = 0; i < n; i++) cell[bricks[i].iy * cols + bricks[i].ix] = i;
+        const lists = new Array(n);
+        const dirs = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+        for (let i = 0; i < n; i++) {
+          const br = bricks[i];
+          const out = [];
+          for (let d = 0; d < 8; d++) {
+            const nx = br.ix + dirs[d][0], ny = br.iy + dirs[d][1];
+            if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+            const id = cell[ny * cols + nx];
+            if (id >= 0) out.push(id);
+          }
+          lists[i] = out;
+        }
+        hd.adj = lists;
+        hd.adjN = n;
+      }
+      adj = hd.adj;
+    }
     while (q.length) {
       const cur = q.pop();
       const curPayload = !!(payloadMask && payloadMask[bricks[cur].key]);
-      forEachNeighborBrick(bricks[cur], (id) => {
+      const visit = (id) => {
         if (supported[id]) return;
         const nb = bricks[id];
         if (!vm[nb.key] || !nb.alive || nb.falling || nb.settled) return;
@@ -6639,7 +6667,13 @@
         }
         supported[id] = 1;
         q.push(id);
-      }, false);
+      };
+      if (adj) {
+        const list = adj[cur];
+        for (let k = 0; k < list.length; k++) visit(list[k]);
+      } else {
+        forEachNeighborBrick(bricks[cur], visit, false);
+      }
     }
 
     let detached = 0;
@@ -11677,8 +11711,10 @@
       else maybeWin();
     } else {
       drawBrickToLayer(br);
-      if (wasStructure) recomputeSupport();
-      else updateHud();
+      if (wasStructure) {
+        if (hdChunkLevel()) hdSupportDirty = true;
+        else recomputeSupport();
+      } else updateHud();
     }
   }
 
@@ -12190,6 +12226,7 @@
   }
 
   function updateFallingOnCurrent(dt) {
+    if (hdChunkLevel() && hdUpdateChunks(dt)) return;
     const step = dt * 60;
     let landed = 0;
     let landX = 0;
@@ -12824,7 +12861,7 @@
     }
     if (l8Skel) {
       updateL8Skeleton(dt);
-      updateFalling(dt);
+      hdFlushSupport(); updateFalling(dt);
       // partículas suaves
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
@@ -12895,7 +12932,7 @@
       updateBg(dt);
       updateL6Transit(dt);
       // debris / particles keep simmering during whip-pan
-      updateFalling(dt * 0.45);
+      hdFlushSupport(); updateFalling(dt * 0.45);
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
         p.life -= dt;
@@ -12942,7 +12979,7 @@
         spawnDust(x, y, 'rgb(255,130,40)', 16, { spread: 2.2, up: 3, big: true, long: true, jitter: 20 });
         spawnDust(x, y, 'rgb(70,65,60)', 22, { ground: true, hemisphere: true, spread: 2, up: 2.4, big: true, long: true, jitter: 28 });
       }
-      updateFalling(simDt);
+      hdFlushSupport(); updateFalling(simDt);
       // polvo también lento
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
@@ -13020,7 +13057,7 @@
       if (paddleTrail[i].life <= 0) paddleTrail.splice(i, 1);
     }
 
-    if (!(playerBomb && playerBomb.l8Ghost)) updateFalling(dt);
+    if (!(playerBomb && playerBomb.l8Ghost)) { hdFlushSupport(); updateFalling(dt); }
 
     if (!launched) {
       if (level().queenBoss && !(playerBomb && playerBomb.l8Ghost)) updateL8Debris(dt);
@@ -13741,6 +13778,7 @@
   // ═══════════════════════════════════════════════════════════════════════════
   const hdImgCache = {};
   let hd = null;
+  let hdSupportDirty = false;
   function hdEnabled() { return !!(level().hdBricks && level().spriteAnim && sa && !sa.dual && hd && hd.frames && hd.frames.length); }
 
   async function hdLoadFrames() {
@@ -13762,7 +13800,7 @@
       else c.drawImage(img, dx, dy);
       return cv;
     });
-    hd = { frames, vw, vh, lid, layers: [], sig: [], origVis: null, maps: [], cellOf: null, stamp: 0 };
+    hd = { frames, vw, vh, lid, layers: [], sig: [], origVis: null, maps: [], cellOf: null, stamp: 0, chunks: [], frags: [], debris: null };
   }
 
   function hdHash(ix, iy, salt) {
@@ -13869,146 +13907,783 @@
     return cv;
   }
 
-  function hdRebuild(f) {
-    if (!hd.maps.length) hdBuildMaps();
-    const cv = hdEnsureLayer(f);
-    const lc = cv.getContext('2d');
+  function hdGeomKey() {
+    return canvas.width + 'x' + canvas.height + ':' + originX.toFixed(2) + ':' + originY.toFixed(2) + ':' + cellScreen.toFixed(3) + ':' + dpr;
+  }
+
+  function hdDmgFlags(f) {
+    const N = cols * rows;
+    const dmg = hd.dmgBuf && hd.dmgBuf.length === N ? hd.dmgBuf : (hd.dmgBuf = new Uint8Array(N));
+    dmg.fill(0);
+    const vis = sa.vis[f];
+    for (let i = 0; i < bricks.length; i++) {
+      const br = bricks[i];
+      if (br.alive && !br.falling && !br.settled && br.hp < br.maxHp && vis[br.key]) dmg[br.key] = 1;
+    }
+    return dmg;
+  }
+
+  function hdCopyU8(src) {
+    const out = new Uint8Array(src.length);
+    out.set(src);
+    return out;
+  }
+
+  function hdRobotBounds() {
+    const gw = cols * cellScreen, gh = rows * cellScreen;
+    const Wd = canvas.width, Hd = canvas.height;
+    return {
+      x0: Math.max(0, Math.floor(originX * dpr) - 2),
+      y0: Math.max(0, Math.floor(originY * dpr) - 2),
+      x1: Math.min(Wd, Math.ceil((originX + gw) * dpr) + 2),
+      y1: Math.min(Hd, Math.ceil((originY + gh) * dpr) + 2),
+    };
+  }
+
+  function hdCellRect(minIx, minIy, maxIx, maxIy) {
+    const b = hdRobotBounds();
+    const gw = cols * cellScreen, gh = rows * cellScreen;
+    const vw = hd.vw, vh = hd.vh;
+    const ex = hd.ex, ey = hd.ey;
+    const ix0 = Math.max(0, minIx - 2), iy0 = Math.max(0, minIy - 2);
+    const ix1 = Math.min(cols - 1, maxIx + 2), iy1 = Math.min(rows - 1, maxIy + 2);
+    const vx0 = ex[ix0], vy0 = ey[iy0], vx1 = ex[ix1 + 1], vy1 = ey[iy1 + 1];
+    const x0 = Math.max(b.x0, Math.floor(originX * dpr + (vx0 / vw) * gw * dpr) - 2);
+    const y0 = Math.max(b.y0, Math.floor(originY * dpr + (vy0 / vh) * gh * dpr) - 2);
+    const x1 = Math.min(b.x1, Math.ceil(originX * dpr + (vx1 / vw) * gw * dpr) + 2);
+    const y1 = Math.min(b.y1, Math.ceil(originY * dpr + (vy1 / vh) * gh * dpr) + 2);
+    return { x0, y0, x1, y1 };
+  }
+
+  function hdUnionRect(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    return {
+      x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0),
+      x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1),
+    };
+  }
+
+  function hdPaintSource(lc, f, rect) {
+    const gw = cols * cellScreen, gh = rows * cellScreen;
+    lc.save();
     lc.setTransform(1, 0, 0, 1, 0, 0);
-    lc.clearRect(0, 0, cv.width, cv.height);
-    const C = cols, R = rows;
-    const gw = C * cellScreen, gh = R * cellScreen;
+    lc.beginPath();
+    lc.rect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
+    lc.clip();
+    lc.clearRect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
     lc.imageSmoothingEnabled = true;
     lc.imageSmoothingQuality = 'high';
     lc.setTransform(dpr, 0, 0, dpr, 0, 0);
     lc.drawImage(hd.frames[f], originX, originY, gw, gh);
-    lc.setTransform(1, 0, 0, 1, 0, 0);
+    lc.restore();
+  }
 
-    const st = hdCellStates(f);
+  function hdEnsurePix(f) {
+    const geom = hdGeomKey();
+    if (!hd.pix) hd.pix = [];
+    if (hd.pix[f] && hd.pixGeom === geom) return hd.pix[f];
+    if (hd.pixGeom !== geom) { hd.pix = []; hd.pixGeom = geom; }
+    const b = hdRobotBounds();
+    const w = Math.max(1, b.x1 - b.x0), h = Math.max(1, b.y1 - b.y0);
     const map = hd.maps[f];
     const owner = map.owner, cellIdx = map.cellIdx;
     const vw = hd.vw, vh = hd.vh;
-    const img = lc.getImageData(0, 0, cv.width, cv.height);
-    const px = img.data;
-    const Wd = cv.width, Hd = cv.height;
-    const x0 = Math.max(0, Math.floor(originX * dpr) - 2), y0 = Math.max(0, Math.floor(originY * dpr) - 2);
-    const x1 = Math.min(Wd, Math.ceil((originX + gw) * dpr) + 2), y1 = Math.min(Hd, Math.ceil((originY + gh) * dpr) + 2);
+    const C = cols, R = rows;
+    const gw = C * cellScreen, gh = R * cellScreen;
     const sx = vw / (gw * dpr), sy = vh / (gh * dpr);
     const oxd = originX * dpr, oyd = originY * dpr;
-    // tamaño de celda en píxeles del PNG virtual
     const cw = vw / C, ch = vh / R;
     const ex = hd.ex, ey = hd.ey;
-    // amplitud del borde rasgado: ~14% de celda
     const AMP = 0.16;
-    const dmgList = [];
-    for (let i = 0; i < bricks.length; i++) {
-      const br = bricks[i];
-      if (br.alive && !br.falling && !br.settled && br.hp < br.maxHp && sa.vis[f][br.key]) dmgList.push(br);
-    }
-
-    for (let y = y0; y < y1; y++) {
+    const N = w * h;
+    const kk = new Int16Array(N);
+    const ow = new Int16Array(N);
+    const flags = new Uint8Array(N);
+    const nL = new Float32Array(N);
+    const nR = new Float32Array(N);
+    const nT = new Float32Array(N);
+    const nB = new Float32Array(N);
+    const edgeN = (a, b2, salt, along, phase) => {
+      let n = (hdHash(a, b2, salt) - 0.5) * 2 * AMP + Math.sin(along * 0.85 + phase) * AMP * 0.45;
+      if (n > AMP) n = AMP;
+      if (n < -AMP) n = -AMP;
+      return n;
+    };
+    for (let y = b.y0; y < b.y1; y++) {
       const vy = (y + 0.5 - oyd) * sy;
-      if (vy < 0 || vy >= vh) continue;
+      const row = (y - b.y0) * w;
+      if (vy < 0 || vy >= vh) {
+        for (let x = b.x0; x < b.x1; x++) flags[row + (x - b.x0)] = 32;
+        continue;
+      }
       const vyi = vy | 0;
-      for (let x = x0; x < x1; x++) {
-        const o = (y * Wd + x) * 4;
-        if (px[o + 3] === 0) continue;
+      for (let x = b.x0; x < b.x1; x++) {
+        const i = row + (x - b.x0);
         const vx = (x + 0.5 - oxd) * sx;
-        if (vx < 0 || vx >= vw) { px[o + 3] = 0; continue; }
+        if (vx < 0 || vx >= vw) { flags[i] = 16; continue; }
         const vxi = vx | 0;
         const p = vyi * vw + vxi;
         const k = cellIdx[p];
-        const s = st[k];
-        let keep = false;
-        if (s === 1) keep = true;
-        else if (s === 0) {
-          const ow = owner[p];
-          keep = ow >= 0 && st[ow] === 1;
-        }
-        // Borde rasgado: solo en la frontera entre metal en pie y un hueco.
-        // n>0 mete el hueco en el metal; n<0 deja un poco de metal dentro del hueco.
-        // n se centra en 0, así el borde visible sigue de cerca la colisión.
-        // El robot intacto no tiene huecos, así que queda idéntico al PNG.
+        kk[i] = k;
+        ow[i] = owner[p];
         const ix = k % C, iy = (k / C) | 0;
-        const selfSolid = keep;
         const lx = vx - ex[ix], rx = ex[ix + 1] - vx;
         const ty = vy - ey[iy], by = ey[iy + 1] - vy;
-        const tear = (dist, n, selfIsSolid, nbState) => {
-          if (selfIsSolid && nbState === 2 && n > 0 && dist < n) return false;
-          if (!selfIsSolid && s === 2 && nbState === 1 && n < 0 && dist < -n) return true;
-          return null;
-        };
-        const edgeN = (a, b, salt, along, phase) => {
-          let n = (hdHash(a, b, salt) - 0.5) * 2 * AMP + Math.sin(along * 0.85 + phase) * AMP * 0.45;
-          if (n > AMP) n = AMP;
-          if (n < -AMP) n = -AMP;
-          return n;
-        };
-        if (ix > 0 && lx < cw * AMP) {
-          const nk = k - 1;
-          const n = edgeN(ix, iy, 1, vy, ix * 1.7) * cw;
-          const r = tear(lx, n, selfSolid, st[nk]);
-          if (r !== null) keep = r;
-        }
-        if (ix < C - 1 && rx < cw * AMP) {
-          const nk = k + 1;
-          const n = edgeN(ix + 1, iy, 1, vy, (ix + 1) * 1.7) * cw;
-          const r = tear(rx, n, selfSolid, st[nk]);
-          if (r !== null) keep = r;
-        }
-        if (iy > 0 && ty < ch * AMP) {
-          const nk = k - C;
-          const n = edgeN(ix, iy, 2, vx, iy * 1.3) * ch;
-          const r = tear(ty, n, selfSolid, st[nk]);
-          if (r !== null) keep = r;
-        }
-        if (iy < R - 1 && by < ch * AMP) {
-          const nk = k + C;
-          const n = edgeN(ix, iy + 1, 2, vx, (iy + 1) * 1.3) * ch;
-          const r = tear(by, n, selfSolid, st[nk]);
-          if (r !== null) keep = r;
-        }
-        if (!keep) { px[o + 3] = 0; }
+        let fl = 0;
+        if (ix > 0 && lx < cw * AMP) { fl |= 1; nL[i] = edgeN(ix, iy, 1, vy, ix * 1.7) * cw; }
+        if (ix < C - 1 && rx < cw * AMP) { fl |= 2; nR[i] = edgeN(ix + 1, iy, 1, vy, (ix + 1) * 1.7) * cw; }
+        if (iy > 0 && ty < ch * AMP) { fl |= 4; nT[i] = edgeN(ix, iy, 2, vx, iy * 1.3) * ch; }
+        if (iy < R - 1 && by < ch * AMP) { fl |= 8; nB[i] = edgeN(ix, iy + 1, 2, vx, (iy + 1) * 1.3) * ch; }
+        // store distances in unused? distances depend on pixel, needed for tear compare.
+        flags[i] = fl;
       }
     }
-    lc.putImageData(img, 0, 0);
-
-    // Grietas / quemaduras sutiles solo en ladrillos dañados que siguen en pie
-    if (dmgList.length) {
-      lc.setTransform(dpr, 0, 0, dpr, 0, 0);
-      for (const br of dmgList) {
-        const t = 1 - br.hp / br.maxHp;
-        const bx = br.baseX, byy = br.baseY, w = br.w, h = br.h;
-        lc.save();
-        lc.beginPath();
-        lc.rect(bx, byy, w, h);
-        lc.clip();
-        lc.strokeStyle = `rgba(18,12,8,${0.35 + 0.35 * t})`;
-        lc.lineWidth = Math.max(0.6, w * 0.08);
-        lc.beginPath();
-        const r1 = hdHash(br.ix, br.iy, 5), r2 = hdHash(br.ix, br.iy, 6);
-        lc.moveTo(bx + w * 0.1, byy + h * (0.2 + 0.3 * r1));
-        lc.lineTo(bx + w * 0.5, byy + h * (0.45 + 0.2 * r2));
-        lc.lineTo(bx + w * 0.85, byy + h * (0.25 + 0.5 * r1));
-        lc.moveTo(bx + w * 0.5, byy + h * (0.45 + 0.2 * r2));
-        lc.lineTo(bx + w * (0.35 + 0.3 * r2), byy + h * 0.9);
-        lc.stroke();
-        lc.restore();
+    // distances: recompute cheaply? store them
+    const dL = new Float32Array(N), dR = new Float32Array(N), dT = new Float32Array(N), dB = new Float32Array(N);
+    for (let y = b.y0; y < b.y1; y++) {
+      const vy = (y + 0.5 - oyd) * sy;
+      if (vy < 0 || vy >= vh) continue;
+      const row = (y - b.y0) * w;
+      for (let x = b.x0; x < b.x1; x++) {
+        const i = row + (x - b.x0);
+        if (flags[i] & 48) continue;
+        const vx = (x + 0.5 - oxd) * sx;
+        const k = kk[i];
+        const ix = k % C, iy = (k / C) | 0;
+        dL[i] = vx - ex[ix];
+        dR[i] = ex[ix + 1] - vx;
+        dT[i] = vy - ey[iy];
+        dB[i] = ey[iy + 1] - vy;
       }
+    }
+    hd.pix[f] = { kk, ow, flags, nL, nR, nT, nB, dL, dR, dT, dB, x0: b.x0, y0: b.y0, w, h };
+    return hd.pix[f];
+  }
+
+  function hdEraseHoles(lc, f, st, rect, yFrom, yTo) {
+    const C = cols;
+    const x0 = rect.x0, x1 = rect.x1;
+    const y0 = Math.max(rect.y0, yFrom), y1 = Math.min(rect.y1, yTo);
+    if (x1 <= x0 || y1 <= y0) return;
+    const mw = x1 - x0, mh = y1 - y0;
+    let mask = hd.maskCv;
+    if (!mask) mask = hd.maskCv = document.createElement('canvas');
+    if (mask.width !== mw || mask.height !== mh) { mask.width = mw; mask.height = mh; }
+    const mc = mask.getContext('2d');
+    let img = hd.maskImg;
+    if (!img || img.width !== mw || img.height !== mh) img = hd.maskImg = mc.createImageData(mw, mh);
+    const px = img.data;
+    px.fill(0);
+    const pix = hdEnsurePix(f);
+    const kk = pix.kk, ow = pix.ow, flags = pix.flags;
+    const nL = pix.nL, nR = pix.nR, nT = pix.nT, nB = pix.nB;
+    const dL = pix.dL, dR = pix.dR, dT = pix.dT, dB = pix.dB;
+    const pw = pix.w;
+    for (let y = y0; y < y1; y++) {
+      const py = y - pix.y0;
+      if (py < 0 || py >= pix.h) continue;
+      const row = py * pw;
+      for (let x = x0; x < x1; x++) {
+        const px0 = x - pix.x0;
+        if (px0 < 0 || px0 >= pw) continue;
+        const i = row + px0;
+        const fl = flags[i];
+        if (fl & 32) continue;
+        let keep = true;
+        if (fl & 16) keep = false;
+        else {
+          const k = kk[i];
+          const s = st[k];
+          keep = false;
+          if (s === 1) keep = true;
+          else if (s === 0) {
+            const o = ow[i];
+            keep = o >= 0 && st[o] === 1;
+          }
+          const selfSolid = keep;
+          if (fl & 1) {
+            const n = nL[i], dist = dL[i], nb = st[k - 1];
+            if (selfSolid && nb === 2 && n > 0 && dist < n) keep = false;
+            else if (!selfSolid && s === 2 && nb === 1 && n < 0 && dist < -n) keep = true;
+          }
+                    if (fl & 2) {
+            const n = nR[i], dist = dR[i], nb = st[k + 1];
+            if (selfSolid && nb === 2 && n > 0 && dist < n) keep = false;
+            else if (!selfSolid && s === 2 && nb === 1 && n < 0 && dist < -n) keep = true;
+          }
+                    if (fl & 4) {
+            const n = nT[i], dist = dT[i], nb = st[k - C];
+            if (selfSolid && nb === 2 && n > 0 && dist < n) keep = false;
+            else if (!selfSolid && s === 2 && nb === 1 && n < 0 && dist < -n) keep = true;
+          }
+                    if (fl & 8) {
+            const n = nB[i], dist = dB[i], nb = st[k + C];
+            if (selfSolid && nb === 2 && n > 0 && dist < n) keep = false;
+            else if (!selfSolid && s === 2 && nb === 1 && n < 0 && dist < -n) keep = true;
+          }
+        }
+        if (!keep) {
+          const o = ((y - y0) * mw + (x - x0)) * 4;
+          px[o + 3] = 255;
+        }
+      }
+    }
+    mc.putImageData(img, 0, 0);
+    lc.save();
+    lc.setTransform(1, 0, 0, 1, 0, 0);
+    lc.globalCompositeOperation = 'destination-out';
+    lc.drawImage(mask, x0, y0);
+    lc.restore();
+  }
+
+  function hdDrawCracks(lc, f, dmg, rect) {
+    lc.save();
+    lc.setTransform(1, 0, 0, 1, 0, 0);
+    lc.beginPath();
+    lc.rect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
+    lc.clip();
+    lc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (let i = 0; i < bricks.length; i++) {
+      const br = bricks[i];
+      if (!dmg[br.key]) continue;
+      if (!(br.alive && !br.falling && !br.settled && br.hp < br.maxHp && sa.vis[f][br.key])) continue;
+      const t = 1 - br.hp / br.maxHp;
+      const bx = br.baseX, byy = br.baseY, w = br.w, h = br.h;
+      lc.save();
+      lc.beginPath();
+      lc.rect(bx, byy, w, h);
+      lc.clip();
+      lc.strokeStyle = `rgba(18,12,8,${0.35 + 0.35 * t})`;
+      lc.lineWidth = Math.max(0.6, w * 0.08);
+      lc.beginPath();
+      const r1 = hdHash(br.ix, br.iy, 5), r2 = hdHash(br.ix, br.iy, 6);
+      lc.moveTo(bx + w * 0.1, byy + h * (0.2 + 0.3 * r1));
+      lc.lineTo(bx + w * 0.5, byy + h * (0.45 + 0.2 * r2));
+      lc.lineTo(bx + w * 0.85, byy + h * (0.25 + 0.5 * r1));
+      lc.moveTo(bx + w * 0.5, byy + h * (0.45 + 0.2 * r2));
+      lc.lineTo(bx + w * (0.35 + 0.3 * r2), byy + h * 0.9);
+      lc.stroke();
+      lc.restore();
+    }
+    lc.restore();
+  }
+
+  function hdEnsureApplied(f) {
+    if (!hd.applied) hd.applied = [];
+    if (!hd.appliedDmg) hd.appliedDmg = [];
+    if (!hd.geom) hd.geom = [];
+    if (!hd.jobs) hd.jobs = [];
+    if (!hd.built) hd.built = [];
+  }
+
+  function hdStartJob(f, rect, st, dmg, full) {
+    hd.jobs[f] = {
+      rect,
+      y: rect.y0,
+      st: hdCopyU8(st),
+      dmg: hdCopyU8(dmg),
+      full: !!full,
+      painted: false,
+    };
+  }
+
+  function hdPrepareFrame(f) {
+    if (!hd.maps.length) hdBuildMaps();
+    hdEnsureApplied(f);
+    const cv = hdEnsureLayer(f);
+    const geom = hdGeomKey();
+    const st = hdCellStates(f);
+    const dmg = hdDmgFlags(f);
+    const job = hd.jobs[f];
+    const geomChanged = hd.geom[f] !== geom || (!hd.built[f] && !hd.jobs[f]);
+    if (geomChanged) {
+      const b = hdRobotBounds();
+      hdStartJob(f, { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }, st, dmg, true);
+      hd.geom[f] = geom;
+      return cv;
+    }
+    const prev = hd.applied[f];
+    const prevD = hd.appliedDmg[f];
+    let minIx = cols, minIy = rows, maxIx = -1, maxIy = -1;
+    const target = job ? job.st : prev;
+    const targetD = job ? job.dmg : prevD;
+    if (!target) {
+      const b = hdRobotBounds();
+      hdStartJob(f, { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }, st, dmg, true);
+      return cv;
+    }
+    let changed = false;
+    for (let i = 0; i < bricks.length; i++) {
+      const k = bricks[i].key;
+      if (st[k] !== target[k] || dmg[k] !== targetD[k]) {
+        changed = true;
+        const ix = k % cols, iy = (k / cols) | 0;
+        if (ix < minIx) minIx = ix;
+        if (iy < minIy) minIy = iy;
+        if (ix > maxIx) maxIx = ix;
+        if (iy > maxIy) maxIy = iy;
+      }
+    }
+    if (!changed) return cv;
+    let rect = hdCellRect(minIx, minIy, maxIx, maxIy);
+    if (job) rect = hdUnionRect(rect, job.rect);
+    hdStartJob(f, rect, st, dmg, false);
+    return cv;
+  }
+
+  function hdRunJob(f, budgetRows) {
+    const job = hd.jobs[f];
+    if (!job) return;
+    const cv = hd.layers[f];
+    const lc = cv.getContext('2d');
+    if (!job.painted) {
+      if (job.full) {
+        lc.setTransform(1, 0, 0, 1, 0, 0);
+        lc.clearRect(0, 0, cv.width, cv.height);
+      }
+      hdPaintSource(lc, f, job.rect);
+      job.painted = true;
+    }
+    const yEnd = budgetRows == null ? job.rect.y1 : Math.min(job.rect.y1, job.y + budgetRows);
+    hdEraseHoles(lc, f, job.st, job.rect, job.y, yEnd);
+    job.y = yEnd;
+    if (job.y >= job.rect.y1) {
+      hdDrawCracks(lc, f, job.dmg, job.rect);
+      hd.applied[f] = job.st;
+      hd.appliedDmg[f] = job.dmg;
+      hd.built[f] = true;
+      hd.jobs[f] = null;
+      hd.sig[f] = 'inc';
+    }
+  }
+
+  function hdSliceOthers(active) {
+    if (!hd.frames) return;
+    if (!hd.adj && bricks.length) {
+      const n = bricks.length;
+      const cell = new Int32Array(cols * rows).fill(-1);
+      for (let i = 0; i < n; i++) cell[bricks[i].iy * cols + bricks[i].ix] = i;
+      const lists = new Array(n);
+      const dirs = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+      for (let i = 0; i < n; i++) {
+        const br = bricks[i];
+        const out = [];
+        for (let d = 0; d < 8; d++) {
+          const nx = br.ix + dirs[d][0], ny = br.iy + dirs[d][1];
+          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+          const id = cell[ny * cols + nx];
+          if (id >= 0) out.push(id);
+        }
+        lists[i] = out;
+      }
+      hd.adj = lists;
+      hd.adjN = n;
+    }
+    if (hd.maps.length) {
+      for (let pf = 0; pf < hd.frames.length; pf++) {
+        if (!hd.pix || !hd.pix[pf] || hd.pixGeom !== hdGeomKey()) { hdEnsurePix(pf); break; }
+      }
+    }
+    let budget = 24;
+    for (let f = 0; f < hd.frames.length && budget > 0; f++) {
+      if (f === active) continue;
+      hdPrepareFrame(f);
+      const job = hd.jobs[f];
+      if (!job) continue;
+      const rowsLeft = job.rect.y1 - job.y;
+      const take = Math.min(budget, Math.max(1, rowsLeft));
+      hdRunJob(f, take);
+      budget -= take;
     }
   }
 
   function hdLayerForActive() {
     const f = sa.active;
-    const sig = hdSignature(f);
-    const cv = hdEnsureLayer(f);
-    if (hd.sig[f] !== sig) {
-      hdRebuild(f);
-      hd.sig[f] = sig;
-    }
+    const cv = hdPrepareFrame(f);
+    if (hd.jobs[f]) hdRunJob(f, null);
+    hdSliceOthers(f);
     return cv;
   }
 
+  // ─── Level 1 HD: detached groups fall as one rigid chunk, break only on the ground ───
+  function hdFlushSupport() {
+    if (!hdSupportDirty) return;
+    hdSupportDirty = false;
+    recomputeSupport();
+  }
+  function hdChunkLevel() { return !!(level().hdBricks && level().spriteAnim && hd && hd.frames && hd.frames.length); }
+
+  function hdChunkReset() {
+    if (!hd) return;
+    hd.chunks = [];
+    hd.frags = [];
+    hd.debris = null;
+  }
+
+  function hdMakeMaskAndSprite(members, frame, minX, minY, sw, sh) {
+    if (!hd.ex) hdBuildMaps();
+    const scale = Math.min(dpr || 1, 2);
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.ceil(sw * scale));
+    cv.height = Math.max(1, Math.ceil(sh * scale));
+    const c = cv.getContext('2d');
+    c.setTransform(scale, 0, 0, scale, 0, 0);
+    c.imageSmoothingEnabled = true;
+    c.imageSmoothingQuality = 'high';
+    const gw = cols * cellScreen, gh = rows * cellScreen;
+    const imgX = originX + structureDX - minX;
+    const imgY = originY + structureDY - minY;
+    c.drawImage(hd.frames[frame], imgX, imgY, gw, gh);
+    const mask = document.createElement('canvas');
+    mask.width = cv.width; mask.height = cv.height;
+    const m = mask.getContext('2d');
+    m.setTransform(scale, 0, 0, scale, 0, 0);
+    m.fillStyle = '#fff';
+    const pad = Math.max(0.6, cellScreen * 0.18);
+    for (const br of members) {
+      m.fillRect(br.x - minX - pad, br.y - minY - pad, br.w + pad * 2, br.h + pad * 2);
+    }
+    c.globalCompositeOperation = 'destination-in';
+    c.drawImage(mask, 0, 0, sw, sh);
+    return cv;
+  }
+
+  function hdGroupFalling() {
+    if (!hdChunkLevel()) return;
+    if (!hd.chunks) hd.chunks = [];
+    const pending = [];
+    for (const br of bricks) {
+      if (br.alive && br.falling && !br.settled && !br.hdChunk) pending.push(br);
+    }
+    if (!pending.length) return;
+    const byCell = new Map();
+    for (const br of pending) byCell.set(br.iy * cols + br.ix, br);
+    const seen = new Set();
+    const frame = sa ? sa.active : 0;
+    for (const start of pending) {
+      if (seen.has(start)) continue;
+      const group = [];
+      const stack = [start];
+      seen.add(start);
+      while (stack.length) {
+        const cur = stack.pop();
+        group.push(cur);
+        const nbs = [[1,0],[-1,0],[0,1],[0,-1]];
+        for (const [dx, dy] of nbs) {
+          const nb = byCell.get((cur.iy + dy) * cols + (cur.ix + dx));
+          if (!nb || seen.has(nb)) continue;
+          seen.add(nb);
+          stack.push(nb);
+        }
+      }
+      hdSpawnChunk(group, frame);
+    }
+  }
+
+  function hdSpawnChunk(group, frame) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    let sx = 0, sy = 0;
+    for (const br of group) {
+      minX = Math.min(minX, br.x); minY = Math.min(minY, br.y);
+      maxX = Math.max(maxX, br.x + br.w); maxY = Math.max(maxY, br.y + br.h);
+      sx += br.x + br.w / 2; sy += br.y + br.h / 2;
+    }
+    const pad = Math.max(2, cellScreen * 0.7);
+    minX -= pad; minY -= pad; maxX += pad; maxY += pad;
+    const sw = Math.max(1, maxX - minX);
+    const sh = Math.max(1, maxY - minY);
+    const tiny = group.length <= 10;
+    const sprite = hdMakeMaskAndSprite(group, frame, minX, minY, sw, sh);
+    const cx = minX + sw / 2, cy = minY + sh / 2;
+    const gcx = sx / group.length, gcy = sy / group.length;
+
+    // Side that lost support: average of missing neighbours around the group.
+    const memberCells = new Set();
+    for (const br of group) memberCells.add(br.iy * cols + br.ix);
+    const standing = new Set();
+    for (const br of bricks) {
+      if (br.alive && !br.falling && !br.settled) standing.add(br.iy * cols + br.ix);
+    }
+    let mx = 0, my = 0, mn = 0;
+    for (const br of group) {
+      const nbs = [[1,0],[-1,0],[0,1],[0,-1]];
+      for (const [dx, dy] of nbs) {
+        const key = (br.iy + dy) * cols + (br.ix + dx);
+        const nb = bricks.find ? null : null;
+        if (standing.has(key)) continue;
+        // neighbour cell not standing and not in group => opening / lost support
+        if (memberCells.has(key)) continue;
+        mx += br.x + br.w / 2 + dx * br.w;
+        my += br.y + br.h / 2 + dy * br.h;
+        mn++;
+      }
+    }
+    let av = 0;
+    if (mn) {
+      const side = (mx / mn) - gcx;
+      av = Math.max(-0.55, Math.min(0.55, side * 0.012));
+      if (Math.abs(av) < 0.08) av = side >= 0 ? 0.12 : -0.12;
+    }
+
+    let low = -Infinity;
+    for (const br of group) low = Math.max(low, br.y + br.h);
+    const chunk = {
+      members: group, sprite, frame,
+      minX, minY, sw, sh,
+      cx, cy, vx: 0, vy: 0.15,
+      angle: 0, av,
+      tiny, age: 0, alpha: 1,
+      state: 'fall',
+      parts: null, prep: 0,
+      lowOff: low - cy,
+      bornOnGround: (low >= groundY - 1),
+      groundAge: 0,
+    };
+    for (const br of group) br.hdChunk = chunk;
+    hd.chunks.push(chunk);
+    if (!tiny) hdPlanFragments(chunk);
+    if (tiny) {
+      spawnDust(gcx, gcy, 'rgb(150,120,90)', 8, { spread: 1.4, up: 0.6, jitter: 8 });
+    }
+  }
+
+  function hdPlanFragments(chunk) {
+    const group = chunk.members;
+    const K = Math.max(3, Math.min(8, Math.round(group.length / 90) + 3));
+    let gcx = 0, gcy = 0;
+    for (const br of group) { gcx += br.x + br.w / 2; gcy += br.y + br.h / 2; }
+    gcx /= group.length; gcy /= group.length;
+    const ordered = group.slice().sort((a, b) => {
+      const aa = Math.atan2((a.y + a.h / 2) - gcy, (a.x + a.w / 2) - gcx);
+      const bb = Math.atan2((b.y + b.h / 2) - gcy, (b.x + b.w / 2) - gcx);
+      return aa - bb;
+    });
+    const parts = [];
+    const n = ordered.length;
+    for (let k = 0; k < K; k++) {
+      const a0 = Math.floor(k * n / K);
+      const a1 = Math.floor((k + 1) * n / K);
+      const mem = ordered.slice(a0, a1);
+      if (mem.length) parts.push({ members: mem, mask: null, sprite: null });
+    }
+    chunk.parts = parts;
+  }
+
+  function hdPrepOneFragment(chunk) {
+    if (!chunk.parts) return;
+    const part = chunk.parts[chunk.prep];
+    if (!part) return;
+    chunk.prep++;
+    hdBuildFragmentSprite(chunk, part);
+    return;
+    const scale = Math.min(dpr || 1, 2);
+    const mask = document.createElement('canvas');
+    mask.width = chunk.sprite.width;
+    mask.height = chunk.sprite.height;
+    const m = mask.getContext('2d');
+    m.setTransform(scale, 0, 0, scale, 0, 0);
+    m.fillStyle = '#fff';
+    const pad = Math.max(0.6, cellScreen * 0.18);
+    for (const br of part.members) {
+      m.fillRect(br.x - chunk.minX - pad, br.y - chunk.minY - pad, br.w + pad * 2, br.h + pad * 2);
+    }
+    part.mask = mask;
+  }
+
+  function hdBuildFragmentSprite(chunk, part) {
+    if (part.sprite) return part.sprite;
+    if (!part.mask) {
+      const scale = Math.min(dpr || 1, 2);
+      const mask = document.createElement('canvas');
+      mask.width = chunk.sprite.width;
+      mask.height = chunk.sprite.height;
+      const m = mask.getContext('2d');
+      m.setTransform(scale, 0, 0, scale, 0, 0);
+      m.fillStyle = '#fff';
+      const pad = Math.max(0.6, cellScreen * 0.18);
+      for (const br of part.members) {
+        m.fillRect(br.x - chunk.minX - pad, br.y - chunk.minY - pad, br.w + pad * 2, br.h + pad * 2);
+      }
+      part.mask = mask;
+    }
+    const cv = document.createElement('canvas');
+    cv.width = chunk.sprite.width;
+    cv.height = chunk.sprite.height;
+    const c = cv.getContext('2d');
+    c.drawImage(chunk.sprite, 0, 0);
+    c.globalCompositeOperation = 'destination-in';
+    c.drawImage(part.mask, 0, 0);
+    part.sprite = cv;
+    return cv;
+  }
+
+  function hdChunkLowest(chunk) {
+    const off = chunk.lowOff != null ? chunk.lowOff : chunk.sh / 2;
+    const tilt = Math.abs(Math.sin(chunk.angle)) * chunk.sw * 0.15;
+    return chunk.cy + off + tilt;
+  }
+
+  function hdEnsureDebris() {
+    if (hd.debris && hd.debris.width === Math.floor(W * dpr) && hd.debris.height === Math.floor(H * dpr)) return hd.debris;
+    const cv = document.createElement('canvas');
+    cv.width = Math.floor(W * dpr);
+    cv.height = Math.floor(H * dpr);
+    const c = cv.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    hd.debris = cv;
+    return cv;
+  }
+
+  function hdImpactChunk(chunk) {
+    const ix = chunk.cx, iy = groundY - 6;
+    spawnGroundCloud(ix, 1.5);
+    spawnDust(ix, groundY - 8, 'rgb(180,140,90)', 16, { ground: true, hemisphere: true, spread: 1.8, up: 1.4, jitter: 16 });
+    spawnMetalSparks(ix, groundY - 10);
+    bumpCam(Math.min(4.2, 1.6 + chunk.members.length / 220));
+    if (chunk.tiny || !chunk.parts || !chunk.parts.length) {
+      for (const br of chunk.members) { br.alive = false; br.falling = false; br.hdChunk = null; }
+      chunk.state = 'done';
+      return;
+    }
+    if (!hd.frags) hd.frags = [];
+    for (const part of chunk.parts) {
+      const sprite = hdBuildFragmentSprite(chunk, part);
+      let px = 0;
+      for (const br of part.members) px += br.x + br.w / 2;
+      px /= part.members.length;
+      let plow = -Infinity;
+      for (const br of part.members) plow = Math.max(plow, br.y + br.h);
+      const bottomOff = (plow - (chunk.cy - (chunk.drop || 0)));
+      hd.frags.push({
+        sprite,
+        sw: chunk.sw, sh: chunk.sh,
+        cx: chunk.cx, cy: chunk.cy,
+        ox: chunk.sw / 2,
+        oy: chunk.sh / 2,
+        bottomOff,
+        vx: (px - chunk.cx) * 0.045 + (Math.random() - 0.5) * 0.8,
+        vy: chunk.bornOnGround ? -0.7 - Math.random() * 0.5 : -1.4 - Math.random() * 1.1,
+        angle: chunk.angle,
+        av: (Math.random() - 0.5) * 0.18,
+        bounces: 0,
+        settled: false,
+        members: part.members,
+      });
+    }
+    for (const br of chunk.members) br.hdChunk = chunk; // stay falling until fragments settle
+    chunk.state = 'split';
+  }
+
+  function hdUpdateChunks(dt) {
+    if (!hdChunkLevel()) return false;
+    hdGroupFalling();
+    if (!hd.chunks) hd.chunks = [];
+    if (!hd.frags) hd.frags = [];
+    const step = dt * 60;
+    for (const chunk of hd.chunks) {
+      if (chunk.state !== 'fall') continue;
+      const bornFrame = chunk.age === 0;
+      chunk.age += dt;
+      if (chunk.tiny) {
+        chunk.vy += G * 0.55 * step;
+        chunk.cy += chunk.vy * step;
+        chunk.alpha = Math.max(0, 1 - chunk.age / 0.55);
+        if (chunk.alpha <= 0 || chunk.cy > groundY) {
+          for (const br of chunk.members) { br.alive = false; br.falling = false; br.hdChunk = null; }
+          chunk.state = 'done';
+        }
+        continue;
+      }
+      if (!bornFrame && chunk.parts && chunk.prep < chunk.parts.length) hdPrepOneFragment(chunk);
+      chunk.vy += G * step;
+      chunk.cx += chunk.vx * step;
+      const dy = chunk.vy * step;
+      chunk.cy += dy;
+      chunk.drop = (chunk.drop || 0) + dy;
+      chunk.angle += chunk.av * dt;
+      const lim = 0.22;
+      if (chunk.angle > lim) { chunk.angle = lim; chunk.av = 0; }
+      if (chunk.angle < -lim) { chunk.angle = -lim; chunk.av = 0; }
+      if (chunk.bornOnGround) {
+        chunk.groundAge += dt;
+        if (chunk.groundAge >= 0.18) hdImpactChunk(chunk);
+      } else if (hdChunkLowest(chunk) >= groundY) hdImpactChunk(chunk);
+    }
+    for (const f of hd.frags) {
+      if (f.settled) continue;
+      f.vy += G * step;
+      f.cx += f.vx * step;
+      f.cy += f.vy * step;
+      f.angle += f.av * step;
+      const bottom = f.cy + (f.bottomOff != null ? f.bottomOff : f.sh * 0.28);
+      if (bottom >= groundY && f.vy > 0) {
+        f.cy -= (bottom - groundY);
+        f.bounces++;
+        if (f.bounces >= 2 || Math.abs(f.vy) < 1.1) {
+          f.settled = true;
+          f.vy = 0;
+          const deb = hdEnsureDebris();
+          const dc = deb.getContext('2d');
+          dc.save();
+          dc.setTransform(dpr, 0, 0, dpr, 0, 0);
+          dc.translate(f.cx, f.cy);
+          dc.rotate(f.angle);
+          dc.globalAlpha = 0.92;
+          dc.drawImage(f.sprite, -f.ox, -f.oy, f.sw, f.sh);
+          dc.restore();
+          for (const br of f.members) { br.alive = false; br.falling = false; br.hdChunk = null; }
+        } else {
+          f.vy = -Math.abs(f.vy) * 0.38;
+          f.vx *= 0.6;
+          f.av *= 0.5;
+        }
+      }
+    }
+    hd.chunks = hd.chunks.filter(c => {
+      if (c.state === 'done') return false;
+      if (c.state === 'split') {
+        let live = false;
+        for (const br of c.members) if (br.alive && br.falling) { live = true; break; }
+        if (!live) return false;
+      }
+      return true;
+    });
+    hd.frags = hd.frags.filter(f => !f.settled);
+    return true;
+  }
+
+  function hdDrawChunks() {
+    if (!hdChunkLevel()) return false;
+    if (hd.debris) {
+      ctx.drawImage(hd.debris, 0, 0, W, H);
+    }
+    if (hd.chunks) {
+      for (const chunk of hd.chunks) {
+        if (chunk.state !== 'fall') continue;
+        ctx.save();
+        ctx.globalAlpha = chunk.tiny ? chunk.alpha : 1;
+        ctx.translate(chunk.cx, chunk.cy);
+        ctx.rotate(chunk.angle);
+        ctx.drawImage(chunk.sprite, -chunk.sw / 2, -chunk.sh / 2, chunk.sw, chunk.sh);
+        ctx.restore();
+      }
+    }
+    if (hd.frags) {
+      for (const f of hd.frags) {
+        if (f.settled) continue;
+        ctx.save();
+        ctx.translate(f.cx, f.cy);
+        ctx.rotate(f.angle);
+        ctx.drawImage(f.sprite, -f.ox, -f.oy, f.sw, f.sh);
+        ctx.restore();
+      }
+    }
+    return true;
+  }
+
   function hdDrawLooseBricks() {
+    if (hdDrawChunks()) return;
     const C = cols;
     const gw = cols * cellScreen, gh = rows * cellScreen;
     const sxk = gw / hd.vw, syk = gh / hd.vh;
@@ -14404,6 +15079,7 @@
       if (comboFlashT > 0) comboFlashT = Math.max(0, comboFlashT - (dt || 0.016));
       if (scoreBumpT > 0) scoreBumpT = Math.max(0, scoreBumpT - (dt || 0.016));
     }
+    hdFlushSupport();
     draw();
     requestAnimationFrame(frame);
   }
