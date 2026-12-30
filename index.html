@@ -922,6 +922,28 @@
     }
     #bombIndicator[hidden] { display: none; }
     #bombIndicator img { width: 22px; height: 22px; object-fit: contain; }
+    #hud #count {
+      display: flex; align-items: center;
+      flex: 0 1 184px; width: 184px; min-width: 0; max-width: none;
+      height: 34px; overflow: hidden; opacity: 1; font-size: 11px;
+      pointer-events: none;
+    }
+    #hud #comboHud, #hud h1 { flex-shrink: 0; }
+    #hud .hit-rate-level { flex: 0 0 auto; white-space: pre; opacity: .75; }
+    #hud .hit-rate-slot { position: relative; margin-left: 2px; flex: 1 1 0; min-width: 0; height: 34px; }
+    #hud #hitRate {
+      position: absolute; left: 0; top: 50%; white-space: nowrap;
+      font-weight: 750; font-variant-numeric: tabular-nums; line-height: 14px;
+      height: 14px; color: #fff; transform-origin: left center;
+      transform: translateY(-50%) scale(1);
+      transition: transform .1s linear, color .2s linear;
+    }
+    @media (min-width: 761px) {
+      #hud #count { flex-basis: 220px; width: 220px; font-size: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #hud #hitRate { transition: none; }
+    }
   </style>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -1146,7 +1168,7 @@
       <div id="estateTray" aria-label="Catalogo de terreno"></div>
     </div>
   </div>
-  <script src="game.js?v=152"></script>
+  <script src="game.js?v=153"></script>
   <script src="estate.js?v=2"></script>
 </body>
 </html>

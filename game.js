@@ -2231,14 +2231,189 @@
     }).join('');
   }
 
+  // Golpes por segundo: búfer circular fijo, sin asignaciones por impacto.
+  const HPS_BINS = 40, HPS_BIN_MS = 25;
+  const hpsBinIds = new Float64Array(HPS_BINS).fill(-1);
+  const hpsBinCounts = new Uint32Array(HPS_BINS);
+  const hpsHud = document.getElementById('hud');
+  const hpsButtons = hpsHud.querySelector('.hud-btns');
+  const hpsCombo = document.getElementById('comboHud');
+  const hpsPhase = document.getElementById('phaseBar');
+  const hpsLevelEl = document.createElement('span');
+  const hpsSlot = document.createElement('span');
+  const hpsEl = document.createElement('span');
+  hpsLevelEl.className = 'hit-rate-level';
+  hpsSlot.className = 'hit-rate-slot';
+  hpsEl.id = 'hitRate';
+  hpsEl.title = 'Golpes por segundo';
+  hpsEl.textContent = '0 golpes/s';
+  hpsSlot.appendChild(hpsEl);
+  let hpsLevelName = null, hpsLastHit = -1, hpsLastUi = 0;
+  let hpsNew = false, hpsShown = 0, hpsHold = 0, hpsStreak = 0, hpsGrow = 0;
+  let hpsDirty = true, hpsMax = 1, hpsBase = 1, hpsLastText = 0;
+  let hpsLastScale = -1, hpsLastColor = '';
+  let hpsFading = false, hpsFadeGrow = 0;
+  let hpsCompact = window.innerWidth <= 380;
+
+  function recordHitRate() {
+    const now = performance.now();
+    const id = Math.floor(now / HPS_BIN_MS);
+    const i = id % HPS_BINS;
+    if (hpsBinIds[i] !== id) { hpsBinIds[i] = id; hpsBinCounts[i] = 0; }
+    hpsBinCounts[i]++;
+    if (hpsLastHit < 0 || now - hpsLastHit >= 2000) hpsStreak = 0;
+    hpsStreak++;
+    hpsLastHit = now;
+    hpsNew = true;
+  }
+
+  function resetHitRate() {
+    hpsBinIds.fill(-1);
+    hpsBinCounts.fill(0);
+    hpsLastHit = -1;
+    hpsNew = false;
+    hpsShown = hpsHold = hpsStreak = hpsGrow = 0;
+    hpsFading = false;
+    hpsDirty = true;
+  }
+
+  function setHitRateLevel(name) {
+    if (countEl.firstChild !== hpsLevelEl) {
+      countEl.textContent = '';
+      countEl.appendChild(hpsLevelEl);
+      countEl.appendChild(hpsSlot);
+      hpsDirty = true;
+    }
+    if (hpsLevelName !== name) {
+      hpsLevelName = name;
+      hpsLevelEl.textContent = (hpsCompact ? name.replace('Nivel ', 'Nv') : name) + ' · ';
+      hpsDirty = true;
+    }
+  }
+
+  function measureHitRate() {
+    const hud = hpsHud.getBoundingClientRect();
+    const box = countEl.getBoundingClientRect();
+    const slot = hpsSlot.getBoundingClientRect();
+    const textW = hpsEl.offsetWidth + 1;
+    const textH = hpsEl.offsetHeight + 1;
+    if (slot.width <= 0 || hud.height <= 0) { hpsMax = hpsBase = 1; return; }
+    let right = Math.min(box.right, slot.right, hud.right - 8);
+    const buttons = hpsButtons.getBoundingClientRect();
+    if (buttons.width > 0) right = Math.min(right, buttons.left - 4);
+    let bottom = Math.min(hud.bottom, box.bottom);
+    if (hpsPhase.classList.contains('show')) bottom = Math.min(bottom, hpsPhase.getBoundingClientRect().top);
+    const top = Math.max(hud.top, box.top);
+    const center = (slot.top + slot.bottom) / 2;
+    const half = Math.max(0, Math.min(center - top, bottom - center) - 1);
+    let left = Math.max(box.left, slot.left);
+    if (hpsCombo.classList.contains('show')) {
+      const c = hpsCombo.getBoundingClientRect();
+      left = Math.max(left, c.left + Math.max(c.width, hpsCombo.scrollWidth) + 4);
+    }
+    const avail = Math.max(0, right - left - 1);
+    hpsMax = Math.max(0.1, Math.min(2.1, avail / textW, half * 2 / textH));
+    hpsBase = Math.min(1, hpsMax);
+  }
+
+  function hpsColor(n) {
+    if (n < 2) return '#ffffff';
+    if (n < 5) return '#ffe34d';
+    if (n < 9) return '#ffa21f';
+    if (n < 15) return '#ff4545';
+    return '#ff50e5';
+  }
+
+  function updateHitRateHud() {
+    if (hpsLastHit < 0 && !hpsDirty) return;
+    const now = performance.now();
+    if (now - hpsLastUi < 100) return;
+    const dt = Math.min(250, now - hpsLastUi);
+    hpsLastUi = now;
+    let pulse = false;
+
+    if (hpsLastHit >= 0) {
+      const idle = now - hpsLastHit;
+      if (idle < 2000) {
+        hpsFading = false;
+        if (hpsNew) {
+          const current = Math.floor(hpsLastHit / HPS_BIN_MS);
+          let sum = 0;
+          for (let i = 0; i < HPS_BINS; i++) {
+            const age = current - hpsBinIds[i];
+            if (hpsBinIds[i] >= 0 && age >= 0 && age < HPS_BINS) sum += hpsBinCounts[i];
+          }
+          if (sum > 0) hpsShown = sum;
+          hpsHold = hpsShown;
+          hpsNew = false;
+        }
+        pulse = idle < 220;
+        const intensity = Math.min(1, Math.log2(1 + hpsShown) / 5);
+        const sustained = Math.min(1, Math.max(0, hpsStreak - 1) / 24);
+        const target = Math.min(1, 0.4 * intensity + 0.6 * sustained);
+        // La racha mantiene su tamaño hasta que termina.
+        if (target > hpsGrow) hpsGrow += (target - hpsGrow) * (1 - Math.exp(-dt / 180));
+        else hpsGrow += (target - hpsGrow) * (1 - Math.exp(-dt / 1200));
+      } else {
+        const t = Math.min(1, (idle - 2000) / 600);
+        if (t >= 1) resetHitRate();
+        else {
+          if (!hpsFading) { hpsFading = true; hpsFadeGrow = hpsGrow; }
+          const remain = 1 - t * t * (3 - 2 * t);
+          hpsShown = hpsHold * remain;
+          hpsGrow = hpsFadeGrow * remain;
+        }
+      }
+    }
+
+    const n = Math.max(0, Math.round(hpsShown));
+    const compact = window.innerWidth <= 380;
+    if (compact !== hpsCompact) {
+      hpsCompact = compact;
+      const name = hpsLevelName;
+      if (name !== null) hpsLevelEl.textContent = (compact ? name.replace('Nivel ', 'Nv') : name) + ' · ';
+      hpsLastText = -1;
+      hpsDirty = true;
+    }
+    if (n !== hpsLastText) {
+      const oldDigits = n === 0 || hpsLastText === 0 || String(n).length !== String(hpsLastText).length;
+      hpsEl.textContent = n + (hpsCompact ? ' g/s' : ' golpes/s');
+      hpsLastText = n;
+      if (oldDigits) hpsDirty = true;
+    }
+    if (hpsDirty) {
+      hpsDirty = false;
+      measureHitRate();
+    }
+    let scale = hpsBase + (hpsMax - hpsBase) * hpsGrow * 0.9;
+    if (pulse && n > 0) scale += (hpsMax - hpsBase) * 0.1 * Math.max(0.3, hpsGrow);
+    scale = Math.min(hpsMax, scale);
+    const safe = Math.floor(scale * 1000) / 1000;
+    if (safe !== hpsLastScale) {
+      hpsEl.style.transform = 'translateY(-50%) scale(' + safe + ')';
+      hpsLastScale = safe;
+    }
+    const color = hpsColor(n);
+    if (color !== hpsLastColor) { hpsEl.style.color = color; hpsLastColor = color; }
+  }
+
+  {
+    const dirty = () => { hpsDirty = true; };
+    window.addEventListener('resize', dirty, { passive: true });
+    if (window.ResizeObserver) {
+      const ro = new ResizeObserver(dirty);
+      ro.observe(hpsHud); ro.observe(countEl); ro.observe(hpsSlot); ro.observe(hpsCombo);
+    }
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(dirty);
+  }
+
   function updateHud() {
-    const unit = level().panels ? 'paneles' : 'ladrillos';
     // Con miles de ladrillos, no recontar cada frame (congela al spamear updateHud)
     if (window.__hudBrickDirty || structureCount == null || bricks.length < 1200) {
       structureCount = countAliveStructureBricks();
       window.__hudBrickDirty = false;
     }
-    countEl.textContent = `${level().name} · ${structureCount} ${unit}`;
+    setHitRateLevel(level().name);
     const moneyTxt = '$' + (score >= 1000 ? score.toLocaleString('en-US') : String(score));
     if (scoreEl) scoreEl.textContent = moneyTxt;
     if (window.__lastPersistedScore !== (score | 0)) {
@@ -11195,6 +11370,7 @@
   };
 
   function buildLevel() {
+    resetHitRate();
     if (level().dualLayer && hd && hd.lower) {
       const old = hd;
       hd = hdNewState(old.frames, old.vw, old.vh);
@@ -12886,6 +13062,7 @@
 
   function hitBrick(br) {
     if (!br.alive || br.falling || br.settled) return;
+    recordHitRate();
     bumpCam(0.55);
     const hx = br.x + br.w / 2, hy = br.y + br.h / 2;
     spawnDust(hx, hy, br.color, br.hp <= 1 ? 14 : 8);
@@ -18518,6 +18695,7 @@
     }
     hdFlushSupport();
     draw();
+    updateHitRateHud();
     requestAnimationFrame(frame);
   }
 
@@ -19900,7 +20078,7 @@
     spawnDust(x, y, 'rgb(140,230,255)', 10, {
       spread: 1.1, up: 1.6, long: false, big: false, hemisphere: true,
     });
-    if (n > 0) elecOnHit();
+    if (n > 0) { recordHitRate(); elecOnHit(); }
   }
 
   function spawnLaserBolt(sideIdx) {
