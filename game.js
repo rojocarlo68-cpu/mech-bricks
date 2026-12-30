@@ -14559,15 +14559,6 @@
     updateBallAirTrail(dt);
   }
 
-  function drawGround() {
-    ctx.strokeStyle = 'rgba(255,200,120,0.18)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, groundY + 0.5);
-    ctx.lineTo(W, groundY + 0.5);
-    ctx.stroke();
-  }
-
   function drawPaddleTrail() {
     const xr = activePaddleSkin === 'paddlexr12';
     for (let i = 0; i < paddleTrail.length; i++) {
@@ -18797,7 +18788,6 @@
       return;
     }
     if (level().queenBoss) drawL8Queen();
-    if (!level().queenBoss && !level().warden) drawGround();
     if (level().warden) {
       try { drawWardenBack(); drawWardenMech(); } catch (e) { if (!wdWarned) { wdWarned = true; console.error('warden draw', e); } }
     } else if (!level().fly) {
