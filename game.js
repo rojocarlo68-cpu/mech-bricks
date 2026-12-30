@@ -14585,6 +14585,29 @@
   let hdSupportDirty = false;
   function hdEnabled() { return !!(level().hdBricks && level().spriteAnim && sa && !sa.dual && hd && hd.frames && hd.frames.length); }
 
+  function hdMakeOpaque(cv) {
+    const c = cv.getContext('2d');
+    const w = cv.width, h = cv.height;
+    const im = c.getImageData(0, 0, w, h), d = im.data;
+    const alpha = new Uint8Array(w * h);
+    for (let i = 0; i < alpha.length; i++) alpha[i] = d[i * 4 + 3];
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x;
+        if (!alpha[i] || alpha[i] === 255) continue;
+        // Preserve antialiasing only on the silhouette boundary.
+        let edge = false;
+        for (let oy = -1; oy <= 1 && !edge; oy++) {
+          for (let ox = -1; ox <= 1; ox++) {
+            if (alpha[i + oy * w + ox] < 32) { edge = true; break; }
+          }
+        }
+        if (!edge) d[i * 4 + 3] = 255;
+      }
+    }
+    c.putImageData(im, 0, 0);
+  }
+
   async function hdLoadFrames() {
     if (!level().hdBricks) { hd = null; return; }
     const lid = level().id;
@@ -14602,6 +14625,7 @@
       const dx = defs[i].offsetX || 0, dy = defs[i].offsetY || 0;
       if (defs[i].w && defs[i].h) c.drawImage(img, dx, dy, defs[i].w, defs[i].h);
       else c.drawImage(img, dx, dy);
+      hdMakeOpaque(cv);
       return cv;
     });
     hd = { frames, vw, vh, lid, layers: [], sig: [], origVis: null, maps: [], cellOf: null, stamp: 0, chunks: [], frags: [], debris: null };
@@ -15453,7 +15477,7 @@
           dc.setTransform(dpr, 0, 0, dpr, 0, 0);
           dc.translate(f.cx, f.cy);
           dc.rotate(f.angle);
-          dc.globalAlpha = 0.92;
+          dc.globalAlpha = 1;
           dc.drawImage(f.sprite, -f.ox, -f.oy, f.sw, f.sh);
           dc.restore();
           for (const br of f.members) { br.alive = false; br.falling = false; br.hdChunk = null; }
@@ -15486,7 +15510,7 @@
       for (const chunk of hd.chunks) {
         if (chunk.state !== 'fall') continue;
         ctx.save();
-        ctx.globalAlpha = chunk.tiny ? chunk.alpha : 1;
+        ctx.globalAlpha = 1;
         ctx.translate(chunk.cx, chunk.cy);
         ctx.rotate(chunk.angle);
         ctx.drawImage(chunk.sprite, -chunk.sw / 2, -chunk.sh / 2, chunk.sw, chunk.sh);
@@ -15534,7 +15558,7 @@
       ctx.beginPath();
       ctx.rect(br.x - m * sxk, br.y - m * syk, br.w + 2 * m * sxk, br.h + 2 * m * syk);
       ctx.clip();
-      if (br.settled) ctx.globalAlpha = 0.9;
+      ctx.globalAlpha = 1;
       ctx.drawImage(hd.frames[f], sx0, sy0, sx1 - sx0, sy1 - sy0, dx, dy, dw, dh);
       ctx.restore();
     }
@@ -15542,7 +15566,14 @@
   }
 
   function drawLooseBricks() {
-    if (hdEnabled()) { hdDrawLooseBricks(); return; }
+    if (hdEnabled()) {
+      ctx.save();
+      ctx.globalAlpha = 1;
+      if (ctx.globalCompositeOperation !== 'destination-out') ctx.globalCompositeOperation = 'source-over';
+      try { hdDrawLooseBricks(); }
+      finally { ctx.restore(); }
+      return;
+    }
     for (const br of bricks) {
       if (!br.alive) continue;
       if (!br.falling && !br.settled) continue;
@@ -15817,7 +15848,11 @@
 
   function drawStructureLayer() {
     if (hdEnabled()) {
-      drawOneBrickLayer(hdLayerForActive());
+      ctx.save();
+      ctx.globalAlpha = 1;
+      if (ctx.globalCompositeOperation !== 'destination-out') ctx.globalCompositeOperation = 'source-over';
+      try { drawOneBrickLayer(hdLayerForActive()); }
+      finally { ctx.restore(); }
       return;
     }
     if (level().dualLayer && (brickLayerLower || brickLayerUpper)) {
@@ -16352,6 +16387,61 @@
     ctx.restore();
   }
 
+  // Background highlights illuminate only the scenery. Keep robot, chunks and
+  // debris independently shaded so background details never appear on them.
+  let nightProtectMask = null;
+  let nightProtectReveal = null;
+  function nightRevealMaskedBackground(dc, pad, dw, dh) {
+    if (!hdEnabled()) { nightRevealBackgroundLights(dc); return; }
+    const w = dc.canvas.width, h = dc.canvas.height;
+    if (!nightProtectMask) {
+      nightProtectMask = document.createElement('canvas');
+      nightProtectReveal = document.createElement('canvas');
+    }
+    for (const c of [nightProtectMask, nightProtectReveal]) {
+      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      c.nightScale = dc.canvas.nightScale;
+    }
+    const m = nightProtectMask.getContext('2d');
+    m.setTransform(1, 0, 0, 1, 0, 0);
+    m.globalAlpha = 1;
+    m.globalCompositeOperation = 'source-over';
+    m.clearRect(0, 0, w, h);
+    m.setTransform(dw / W, 0, 0, dh / H, pad, pad);
+    const main = ctx;
+    try {
+      ctx = m;
+      if (structures.length) eachStructure(() => { drawStructureLayer(); drawLooseBricks(); });
+      else { drawStructureLayer(); drawLooseBricks(); }
+    } finally { ctx = main; }
+
+    const r = nightProtectReveal.getContext('2d');
+    r.setTransform(1, 0, 0, 1, 0, 0);
+    r.globalAlpha = 1;
+    r.globalCompositeOperation = 'source-over';
+    r.clearRect(0, 0, w, h);
+    r.setTransform(1, 0, 0, 1, pad, pad);
+    nightRevealBackgroundLights(r);
+    r.setTransform(1, 0, 0, 1, 0, 0);
+    r.globalCompositeOperation = 'destination-out';
+    // Extend slightly beyond the silhouette to cover low-resolution filtering.
+    for (const [ox, oy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      r.drawImage(nightProtectMask, ox, oy);
+    }
+    r.globalCompositeOperation = 'source-over';
+
+    dc.save();
+    dc.setTransform(1, 0, 0, 1, 0, 0);
+    dc.globalCompositeOperation = 'destination-out';
+    dc.globalAlpha = 1;
+    dc.drawImage(nightProtectReveal, 0, 0);
+    dc.globalAlpha = Math.max(.24, level().nightBgReveal || 0);
+    dc.drawImage(nightProtectMask, 0, 0);
+    dc.restore();
+    dc.globalCompositeOperation = 'destination-out';
+    dc.globalAlpha = 1;
+  }
+
   function drawNight() {
     if (!nightActive()) return;
     nightEnsureSprites();
@@ -16374,7 +16464,7 @@
     dc.fillStyle = 'rgba(3, 6, 16, ' + NIGHT_DARK + ')';
     dc.fillRect(-pad, -pad, dw + pad * 2, dh + pad * 2);
     dc.globalCompositeOperation = 'destination-out';
-    nightRevealBackgroundLights(dc);
+    nightRevealMaskedBackground(dc, pad, dw, dh);
     nightMultiLights(dc);
 
     if (nightVisorOn()) {
