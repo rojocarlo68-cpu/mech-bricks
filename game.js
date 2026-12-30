@@ -11398,8 +11398,10 @@
   };
 
   function buildLevel() {
+    hdBuildGen++;
     try { return buildLevelContents(); }
     finally {
+      hdBindBuiltState();
       if (typeof SFX.ambience === 'function') SFX.ambience(!titleActive && nightActive());
     }
   }
@@ -15169,8 +15171,56 @@
   let l6LastStaticImage = null;
   let l6StaticGlow = null;
   const l6StaticImageCache = {};
+  // HD maps are tied to the build that owns the current grid. A level change installs
+  // new frames before buildLevel() replaces cols/rows/sa, and a draw or resize in that
+  // gap used to bake the previous level's grid into the new robot.
+  let hdBuildGen = 0;
+  let hdFullCheckPending = 0;
   function hdNewState(frames, vw, vh) {
-    return { frames, vw, vh, lid: level().id, layers: [], sig: [], origVis: null, maps: [], cellOf: null, stamp: 0, chunks: [], frags: [], debris: null };
+    return { frames, vw, vh, lid: level().id, bindGen: hdBuildGen, layers: [], sig: [], origVis: null, maps: [], cellOf: null, stamp: 0, chunks: [], frags: [], debris: null };
+  }
+  function hdDropRender(state) {
+    if (!state) return;
+    state.maps = [];
+    state.layers = [];
+    state.sig = [];
+    state.jobs = [];
+    state.built = [];
+    state.applied = [];
+    state.appliedDmg = [];
+    state.geom = [];
+    state.pix = null;
+    state.pixGeom = null;
+    state.ex = null;
+    state.ey = null;
+    if (state.lower) hdDropRender(state.lower);
+  }
+  function hdStateBound(state) {
+    if (!state || !state.frames) return false;
+    if (state.lid != null && state.lid !== level().id) return false;
+    return state.bindGen === hdBuildGen && hdBuildGen > 0;
+  }
+  function hdMapsStale(state) {
+    if (!state || !state.maps || !state.maps.length) return false;
+    if (state.mapCols !== cols || state.mapRows !== rows) return true;
+    if (state.mapLid !== level().id) return true;
+    if (state.mapGen !== hdBuildGen) return true;
+    if (state.lid != null && state.lid !== level().id) return true;
+    return false;
+  }
+  function hdBindBuiltState() {
+    if (!hd || !level().hdBricks) return;
+    hd.bindGen = hdBuildGen;
+    if (hd.lower) hd.lower.bindGen = hdBuildGen;
+    if (hdMapsStale(hd) || (hd.lower && hdMapsStale(hd.lower))) hdDropRender(hd);
+    hdFullCheckPending = 3;
+  }
+  function hdEnsureMapsCurrent() {
+    if (!hd) return false;
+    if (!hdStateBound(hd)) return false;
+    if (hdMapsStale(hd)) hdDropRender(hd);
+    if (hd.lower && hdMapsStale(hd.lower)) hdDropRender(hd.lower);
+    return true;
   }
   function hdCreateL6Structure(useSA) {
     if (useSA) {
@@ -15197,6 +15247,8 @@
       state.origVis = sa.vis.map(v => v.slice());
       if (source && source.maps && source.maps.length && source.mapCols === cols && source.mapRows === rows) {
         state.maps = source.maps; state.ex = source.ex; state.ey = source.ey;
+        state.mapCols = source.mapCols; state.mapRows = source.mapRows;
+        state.mapLid = source.mapLid; state.mapGen = source.mapGen;
       }
       state.mapCols = cols; state.mapRows = rows;
       return state;
@@ -15347,7 +15399,7 @@
       hdMakeOpaque(cv);
       return cv;
     });
-    hd = { frames, vw, vh, lid, layers: [], sig: [], origVis: null, maps: [], cellOf: null, stamp: 0, chunks: [], frags: [], debris: null };
+    hd = { frames, vw, vh, lid, bindGen: 0, layers: [], sig: [], origVis: null, maps: [], cellOf: null, stamp: 0, chunks: [], frags: [], debris: null };
     if (lid === 6) l6BaseFrames = hd;
     if (level().dualLayer && level().animLowerFrames) {
       const defsL = level().animLowerFrames;
@@ -15361,6 +15413,7 @@
         return cv;
       });
       hd.lower = hdNewState(lowerFrames, vw, vh);
+      hd.lower.bindGen = 0;
       hd.lower.dualPart = 'lower';
     }
   }
@@ -15408,6 +15461,10 @@
   // fuera de las celdas-ladrillo, de qué celda "dueña" depende.
   function hdBuildMaps() {
     const C = cols, R = rows, vw = hd.vw, vh = hd.vh, N = C * R;
+    hd.mapCols = C;
+    hd.mapRows = R;
+    hd.mapLid = level().id;
+    hd.mapGen = hdBuildGen;
     const ex = new Int32Array(C + 1), ey = new Int32Array(R + 1);
     for (let i = 0; i <= C; i++) ex[i] = Math.min(vw, Math.floor((i * vw) / C));
     for (let j = 0; j <= R; j++) ey[j] = Math.min(vh, Math.floor((j * vh) / R));
@@ -15826,6 +15883,7 @@
   }
 
   function hdPrepareFrame(f) {
+    if (!hdEnsureMapsCurrent()) return null;
     if (!hd.maps.length) hdBuildMaps();
     hdEnsureApplied(f);
     const cv = hdEnsureLayer(f);
@@ -15935,10 +15993,59 @@
     }
   }
 
+  function hdFullRobotMissRatio() {
+    if (!hd || !sa || !hd.frames || !hd.layers || hd.staticImage) return 0;
+    const f = sa.active;
+    const cv = hd.layers[f];
+    const src = hd.frames[f];
+    if (!cv || !src || !cv.width || !cv.height) return 1;
+    const gw = cols * cellScreen, gh = rows * cellScreen;
+    if (!(gw > 0 && gh > 0)) return 0;
+    const c = document.createElement('canvas');
+    c.width = cv.width; c.height = cv.height;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.setTransform(dpr, 0, 0, dpr, cv.hdLeft || 0, cv.hdTop || 0);
+    g.drawImage(src, originX, originY, gw, gh);
+    const a = g.getImageData(0, 0, c.width, c.height).data;
+    const b = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, cv.width, cv.height).data;
+    let srcN = 0, miss = 0;
+    for (let i = 3; i < a.length; i += 16) {
+      if (a[i] > 180) { srcN++; if (b[i] <= 180) miss++; }
+    }
+    return srcN ? miss / srcN : 0;
+  }
+  function hdRobotIsUntouched() {
+    if (!bricks || !bricks.length) return false;
+    for (let i = 0; i < bricks.length; i++) {
+      const br = bricks[i];
+      if (!br.alive || br.falling || br.settled) return false;
+    }
+    return true;
+  }
+  function hdMaybeVerifyFullRobot() {
+    if (hdFullCheckPending <= 0) return;
+    if (!hdEnabled() || !hdStateBound(hd) || launched || !hdRobotIsUntouched()) {
+      if (launched || (bricks && bricks.length && !hdRobotIsUntouched())) hdFullCheckPending = 0;
+      return;
+    }
+    hdFullCheckPending--;
+    if (hdFullCheckPending > 0) return;
+    try {
+      const miss = hdFullRobotMissRatio();
+      if (miss > 0.035) {
+        hdDropRender(hd);
+        hd.bindGen = hdBuildGen;
+        if (hd.lower) hd.lower.bindGen = hdBuildGen;
+        hdLayerForActive();
+      }
+    } catch (_) {}
+  }
+
   function hdLayerForActive() {
     if (hd && hd.staticImage) return hdStaticLayer();
     const f = sa.active;
     const cv = hdPrepareFrame(f);
+    if (!cv) return null;
     if (hd.jobs[f]) hdRunJob(f, null);
     hdSliceOthers(f);
     return cv;
@@ -15977,7 +16084,7 @@
   }
 
   function hdMakeMaskAndSprite(members, frame, minX, minY, sw, sh) {
-    if (!hd.ex) hdBuildMaps();
+    if (!hd.ex && hdEnsureMapsCurrent()) hdBuildMaps();
     const scale = Math.min(dpr || 1, 2);
     const cv = document.createElement('canvas');
     cv.width = Math.max(1, Math.ceil(sw * scale));
@@ -16454,7 +16561,7 @@
     const C = cols;
     const gw = cols * cellScreen, gh = rows * cellScreen;
     const sxk = gw / hd.vw, syk = gh / hd.vh;
-    if (!hd.ex) hdBuildMaps();
+    if (!hd.ex && hdEnsureMapsCurrent()) hdBuildMaps();
     const ex = hd.ex, ey = hd.ey;
     ctx.save();
     ctx.imageSmoothingEnabled = true;
@@ -18785,6 +18892,7 @@
     }
     hdFlushSupport();
     draw();
+    hdMaybeVerifyFullRobot();
     updateHitRateHud();
     requestAnimationFrame(frame);
   }
