@@ -230,7 +230,10 @@
       irregularBricks: true, mechScale: 1.24, paddleScale: 0.86, groundFrac: 0.88, dodge: true, ballSpeed: 1.05, brickDamageMult: 1.25,
     },
     // Levels ≥8: harder scale (~−2% paddle, +2% ball vs L7 cascade). L8 = Queen, L9 = Warden (último nivel).
-    { id: 8, name: 'Nivel 8', mech: 'mech-level8-hand-l.png', queen: 'mech-level8-queen.png', queenUnder: 'mech-level8-queen-under.png', handL: 'mech-level8-hand-l.png', handR: 'mech-level8-hand-r.png', bg: 'bg-level8.jpg', queenBoss: true, irregularBricks: true, mechScale: 0.58, paddleScale: 0.8259, groundFrac: 0.82, dodge: true, ballSpeed: 1.0924, brickDamageMult: 1.3 },
+    { id: 8, nightBg: 'bg-level8-night.webp?v=149', nightBgTorso: 'bg-level8-torso-night.webp?v=149', nightEnabled: true, electrical: true, nightBgReveal: .38,
+      nightSceneryLight: { bounds: [0, 0, 1, 1], glows: [[.76,.22,.12,'150,185,255',.22],[.82,.73,.12,'255,170,85',.12]],
+        byBg: { 'bg-level8-torso-night.webp': [[.75,.24,.12,'150,185,255',.22],[.82,.73,.12,'255,170,85',.12]] } },
+      name: 'Nivel 8', mech: 'mech-level8-hand-l.png', queen: 'mech-level8-queen.png', queenUnder: 'mech-level8-queen-under.png', handL: 'mech-level8-hand-l.png', handR: 'mech-level8-hand-r.png', bg: 'bg-level8.jpg', queenBoss: true, irregularBricks: true, mechScale: 0.58, paddleScale: 0.8259, groundFrac: 0.82, dodge: true, ballSpeed: 1.0924, brickDamageMult: 1.3 },
     // Nivel 9 — Mactronic Warden: mech de SPRITESHEET (4 frames) sobre rejilla canónica con daño persistente.
     // Anclas (ex,ey) = visor del mech en cada frame (fracción de la imagen) para registrar los frames entre sí.
     { id: 9, name: 'Nivel 9', mech: 'mech-level9-warden-1-front.webp?v=1', warden: true, bg: 'bg-level9.jpg?v=1',
@@ -2093,7 +2096,10 @@
         loadImg('mech-level8-queen-under-right.png').catch(() => null),
         loadImg('mech-level8-queen-left.png').catch(() => null),
         loadImg('mech-level8-queen-under-left.png').catch(() => null),
-      ]).then(([img, under, torso, torsoUnder, skel, qR, uR, qL, uL]) => {
+        loadImg(level().handL || 'mech-level8-hand-l.png').catch(() => null),
+        loadImg(level().handR || 'mech-level8-hand-r.png').catch(() => null),
+      ]).then(([img, under, torso, torsoUnder, skel, qR, uR, qL, uL, handL, handR]) => {
+        l8HandImages = { left: handL, right: handR };
         l8QueenImg = img;
         l8QueenUnderImg = under;
         l8QueenTorsoImg = torso;
@@ -4620,6 +4626,9 @@
 
 
   function resetL8State() {
+    l8VisualChunks = [];
+    if (typeof l8TorsoCaches !== 'undefined') l8TorsoCaches = [];
+    l8LampOff = {};
     l8Intro = false;
     l8IntroT = 0;
     l8CamY = 0;
@@ -4791,8 +4800,112 @@
     return c;
   }
 
+
+  let l8TorsoCaches = [];
+  let l8DamageRevision = 1;
+  let l8LastDamageBricks = null;
+  function l8TorsoComposite(q, outer, under) {
+    let x0=0, y0=0, x1=1, y1=1;
+    const hasUnder=!!(under && under.naturalWidth && q.udw);
+    const ux=hasUnder?(q.udx-q.dx)/q.dw:0, uy=hasUnder?(q.udy-q.dy)/q.dh:0;
+    const uw=hasUnder?q.udw/q.dw:0, uh=hasUnder?q.udh/q.dh:0;
+    if(hasUnder) {
+      x0=Math.min(0,ux); y0=Math.min(0,uy);
+      x1=Math.max(1,ux+uw); y1=Math.max(1,uy+uh);
+    }
+    const bw=(x1-x0)*q.dw, bh=(y1-y0)*q.dh;
+    let scale=Math.min(dpr||1,2);
+    scale=Math.min(scale,Math.sqrt(1400000/Math.max(1,bw*bh)));
+    const cw=Math.max(1,Math.ceil(bw*scale)), ch=Math.max(1,Math.ceil(bh*scale));
+    const armor=l8TorsoStage==='armor';
+    const main=l8QueenDrawParams(q.angle)||q;
+    let damage=0;
+    if(!armor) {
+      // Track damage independently of the visual structure cache.
+      for(let i=0;i<bricks.length;i++) {
+        const br=bricks[i];
+        if(!br.alive||br.falling||br.settled) damage=(damage+((i+1)*2654435761|0))|0;
+      }
+    }
+    let C=l8TorsoCaches.find(c=>c.outer===outer && c.under===under);
+    if(C && C.c.width===cw && C.c.height===ch && C.armor===armor && C.damage===damage &&
+       C.bricks===bricks && C.angle===q.angle && C.isSide===q.isSide) return C;
+
+    if(!C) {
+      if(l8TorsoCaches.length>=3) {
+        const old=l8TorsoCaches.shift();
+        old.c.width=old.c.height=1;
+      }
+      C={c:document.createElement('canvas'),outer,under};
+      l8TorsoCaches.push(C);
+    }
+    const c=C.c;
+    if(c.width!==cw||c.height!==ch){c.width=cw;c.height=ch;}
+    const g=c.getContext('2d');
+    g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.globalCompositeOperation='source-over';
+    g.clearRect(0,0,cw,ch);
+    const kx=cw/(x1-x0), ky=ch/(y1-y0);
+    g.setTransform(kx,0,0,ky,-x0*kx,-y0*ky);
+    g.imageSmoothingEnabled=true;
+
+    let clipped=null;
+    if(hasUnder) {
+      if(!C.underCanvas) C.underCanvas=document.createElement('canvas');
+      clipped=C.underCanvas;
+      if(clipped.width!==cw||clipped.height!==ch){clipped.width=cw;clipped.height=ch;}
+      const u=clipped.getContext('2d');
+      u.setTransform(1,0,0,1,0,0);u.globalAlpha=1;u.globalCompositeOperation='source-over';
+      u.clearRect(0,0,cw,ch);
+      u.setTransform(kx,0,0,ky,-x0*kx,-y0*ky);
+      u.drawImage(under,ux,uy,uw,uh);
+      u.globalCompositeOperation='destination-in';
+      u.drawImage(outer,0,0,1,1);
+      u.globalCompositeOperation='source-over';
+      g.save();g.setTransform(1,0,0,1,0,0);g.drawImage(clipped,0,0);g.restore();
+      if(!q.isSide) {
+        g.save();g.beginPath();g.rect(0,-.35,1,.51);g.clip();
+        g.drawImage(under,ux,uy,uw,uh);g.restore();
+      }
+    }
+    const headCut=q.isSide?q.headClipFrac:0;
+    if(!armor) {
+      const a=document.createElement('canvas');
+      a.width=cw;a.height=ch;
+      const ac=a.getContext('2d');
+      ac.setTransform(kx,0,0,ky,-x0*kx,-y0*ky);
+      ac.save();ac.beginPath();ac.rect(0,headCut,1,1-headCut);ac.clip();
+      ac.drawImage(outer,0,0,1,1);ac.restore();
+      ac.globalCompositeOperation='destination-out';
+      for(const br of bricks) {
+        if(br.alive&&!br.falling&&!br.settled)continue;
+        const bx=(br.baseX!=null?br.baseX:br.x)+(structureDX||0)-main.dx;
+        const by=(br.baseY!=null?br.baseY:br.y)+(structureDY||0)-main.dy;
+        ac.fillRect((bx-.3)/q.dw,(by-.3)/q.dh,(br.w+.6)/q.dw,(br.h+.6)/q.dh);
+      }
+      g.save();g.setTransform(1,0,0,1,0,0);g.drawImage(a,0,0);g.restore();
+      a.width=a.height=1;
+    } else {
+      g.save();g.beginPath();g.rect(0,headCut,1,1-headCut);g.clip();
+      g.drawImage(outer,0,0,1,1);g.restore();
+      if(clipped){g.save();g.setTransform(1,0,0,1,0,0);g.drawImage(clipped,0,0);g.restore();}
+    }
+    if(C.underCanvas){C.underCanvas.width=C.underCanvas.height=1;C.underCanvas=null;}
+    Object.assign(C,{armor,damage,bricks,angle:q.angle,isSide:q.isSide,x0,y0,x1,y1});
+    return C;
+  }
+
   function drawL8QueenSpriteAt(q, outer, under, alphaOverride) {
     const torsoMode = !!q.torso;
+    if (outer && outer.naturalWidth) outer = l8Opaque(outer);
+    if (under && under.naturalWidth) under = l8Opaque(under);
+    if (torsoMode && outer && outer.naturalWidth) {
+      const C = l8TorsoComposite(q, outer, under);
+      ctx.save();
+      ctx.globalAlpha = alphaOverride != null ? alphaOverride : 1;
+      ctx.drawImage(C.c, q.dx + C.x0*q.dw, q.dy + C.y0*q.dh, (C.x1-C.x0)*q.dw, (C.y1-C.y0)*q.dh);
+      ctx.restore();
+      return;
+    }
     ctx.save();
     ctx.globalAlpha = alphaOverride != null ? alphaOverride : 1;
     const clippedUnder = (torsoMode && under && under.naturalWidth && q.udw)
@@ -4999,6 +5112,9 @@
 
 
   function clearL8HandStructures() {
+    if (level().queenBoss) {
+      for (const S of structures) if (S && S.l8Visual) l8VisualSync(S, S.l8Side ? l8HandsAutoDone : false);
+    }
     structures = [];
     bricks = [];
     grid = new Int32Array(1); grid[0] = -1;
@@ -5933,6 +6049,7 @@
       applyL8DamageGridToStructure(nextS);
     }
     l8Angle = newAngle;
+    if (nextS.l8Visual) nextS.l8Visual.suppress = true;
     structures[0] = nextS;
     applyStructure(nextS);
     if (l8Phase === 'head') syncL8HeadToQueen();
@@ -6366,7 +6483,7 @@
     }
   }
 
-  function l8EyeWorldPos(which) {
+  function l8EyeWorldPos(which, visualArmor) {
     const q = l8QueenDrawParams();
     if (!q) return { x: W * 0.5, y: H * 0.12 };
     // UV calibrados a los ojos/visor rojos del sprite (armadura vs cráneo)
@@ -6385,7 +6502,7 @@
       { u: 0.469, v: 0.076 },
       { u: 0.514, v: 0.075 },
     ];
-    const useUnder = (l8Phase === 'head' || l8Phase === 'flash' || l8EyeFlashT > 0 || l8Phase === 'torso');
+    const useUnder = !visualArmor && (l8Phase === 'head' || l8Phase === 'flash' || l8EyeFlashT > 0 || l8Phase === 'torso');
     let eyes;
     if (l8Angle === 'right') {
       eyes = useUnder
@@ -12273,6 +12390,7 @@
   function drawL8SkeletonScene() {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);
+    if (nightActive()) drawBackground();
     // Mientras spawnea: mostrar sprite esqueleto para que no quede negro vacío
     if (l8Skel && l8Skel.stage === 'spawn' && l8QueenSkeletonImg && l8QueenSkeletonImg.naturalWidth) {
       const img = l8QueenSkeletonImg;
@@ -12282,9 +12400,11 @@
       ctx.drawImage(img, (W - dw) / 2, H * 0.04, dw, dh);
     }
     // Ladrillos fijos
-    if (brickLayer) ctx.drawImage(brickLayer, 0, 0, W, H);
+    const skelHD = level().queenBoss && l8DrawVisualStructure();
+    if (!skelHD && brickLayer) ctx.drawImage(brickLayer, 0, 0, W, H);
+    if (skelHD) l8DrawVisualChunks();
     // Cayendo
-    for (const br of bricks) {
+    for (const br of (skelHD ? [] : bricks)) {
       if (!br.alive || !br.falling) continue;
       ctx.fillStyle = br.color;
       ctx.fillRect(br.x - 0.3, br.y - 0.3, br.w + 0.6, br.h + 0.6);
@@ -13777,6 +13897,12 @@
     if (paused) {
       updateBg(dt * 0.3);
       return;
+    }
+    if (level().queenBoss) {
+      if (!l8Finale) {
+        for (const S of structures) if (S) l8VisualSync(S);
+      }
+      l8UpdateVisualChunks(dt);
     }
     updateBombExplosions(dt);
     if (level().queenBoss && (l8Intro || l8Phase === 'intro')) {
@@ -16039,6 +16165,10 @@
   }
 
   function drawLooseBricks() {
+    if (level().queenBoss) {
+      const S = l8CurrentStructure();
+      if (S && l8VisualSync(S)) return;
+    }
     if (hdEnabled()) {
       ctx.save();
       ctx.globalAlpha = 1;
@@ -16147,6 +16277,32 @@
     } catch (_) { return null; }
   }
 
+  const l8SideBackgrounds = new WeakMap();
+  function l8NightSideBackground() {
+    let c = l8SideBackgrounds.get(bgImg);
+    if (c) return c;
+    c = document.createElement('canvas');
+    c.width = bgImg.naturalWidth; c.height = bgImg.naturalHeight;
+    const g = c.getContext('2d');
+    g.drawImage(bgImg, 0, 0);
+    const torso = !!(level().nightBgTorso && bgImg.src.includes(level().nightBgTorso));
+    const mx = torso ? .75 : .76, my = torso ? .24 : .22;
+    // Side extensions repeat the scenery without adding duplicate moons.
+    const patch = document.createElement('canvas');
+    const r = Math.ceil(c.width * .085);
+    patch.width = patch.height = r * 2;
+    const pg = patch.getContext('2d');
+    pg.drawImage(bgImg, .10*c.width-r, my*c.height-r, r*2, r*2, 0, 0, r*2, r*2);
+    const grad = pg.createRadialGradient(r,r,r*.55,r,r,r);
+    grad.addColorStop(0,'rgba(0,0,0,1)');
+    grad.addColorStop(1,'rgba(0,0,0,0)');
+    pg.globalCompositeOperation='destination-in';
+    pg.fillStyle=grad; pg.fillRect(0,0,r*2,r*2);
+    g.drawImage(patch,mx*c.width-r,my*c.height-r);
+    l8SideBackgrounds.set(bgImg,c);
+    return c;
+  }
+
   function drawBackground() {
     if (!bgImg) {
       ctx.fillStyle = level().queenBoss ? '#07060e' : '#1a0f08';
@@ -16165,12 +16321,32 @@
         ? l8RooftopGroundY
         : (groundY > 0 ? groundY : H * 0.88);
       const needH = Math.max(H * 1.25, (gy + H * 0.35) / groundFrac);
-      const scale = Math.max(W / iw, needH / ih) * 1.12;
+      let scale = Math.max(W / iw, needH / ih) * 1.12;
+      const queenNight = nightActive() && nightIsBackground();
+      if (queenNight) {
+        // Show the moonlit sky while keeping the rooftop beneath the Queen's feet.
+        scale = Math.max((gy + 16) / (groundFrac * ih), (H - gy + 16) / ((1 - groundFrac) * ih));
+        if (iw * scale * 2.8 < W + 32) scale = (W + 32) / (iw * 2.8);
+      }
       const dw = iw * scale, dh = ih * scale;
-      const drift = Math.sin(bgT * 0.04) * Math.min(18, (dw - W) * 0.06);
-      const dx = -(dw - W) * 0.5 + drift;
-      // Keep rooftop plane under feet as camera pans (bg locked to groundY)
+      const drift = Math.sin(bgT * 0.04) * Math.min(queenNight ? 4 : 18, Math.max(0, dw - W) * 0.06 || (queenNight ? 4 : 0));
+      const dx = -(dw - W) * 0.5 + (queenNight && dw <= W + 32 ? 0 : drift);
       const dy = gy - groundFrac * dh;
+      if (nightActive()) nightBgRect = { dx, dy, dw, dh, mirrored: queenNight && dw < W + 32 };
+      if (queenNight && dw < W + 32) {
+        const sideImg = l8NightSideBackground();
+        ctx.save();
+        for (const side of [-1, 1]) {
+          ctx.save();
+          const edge = side < 0 ? dx : dx + dw;
+          ctx.translate(edge, dy);
+          ctx.scale(-1, 1);
+          if (side < 0) ctx.drawImage(sideImg, 0, 0, dw, dh);
+          else ctx.drawImage(sideImg, -dw, 0, dw, dh);
+          ctx.restore();
+        }
+        ctx.restore();
+      }
       ctx.drawImage(bgImg, dx, dy, dw, dh);
       const grd = ctx.createRadialGradient(W * 0.5, H * 0.22, 20, W * 0.5, H * 0.45, H * 0.8);
       grd.addColorStop(0, 'rgba(60,25,10,0.05)');
@@ -16338,6 +16514,511 @@
     camShake = Math.min(cap, camShake + amount * 1.3);
   }
 
+
+  // Level 8 visual renderer. Collision grids and boss phases remain unchanged.
+  let l8HandImages = { left: null, right: null };
+  let l8VisualChunks = [];
+  const l8OpaqueImages = new WeakMap();
+
+  function l8Opaque(img) {
+    if (!img || !img.naturalWidth) return img;
+    let c = l8OpaqueImages.get(img);
+    if (!c) {
+      c = document.createElement('canvas');
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      c.getContext('2d').drawImage(img, 0, 0);
+      hdMakeOpaque(c);
+      c.naturalWidth = img.naturalWidth; c.naturalHeight = img.naturalHeight;
+      l8OpaqueImages.set(img, c);
+    }
+    return c;
+  }
+
+  function l8CurrentStructure() {
+    for (let i = 0; i < structures.length; i++) {
+      const S = structures[i];
+      if (S && S.bricks === bricks) return S;
+    }
+    return null;
+  }
+
+  function l8VisualInit(S) {
+    if (S.l8Visual && S.l8Visual.bricks === S.bricks) return S.l8Visual;
+    let img = null, maxSide = 1800;
+    const angle = S.l8Angle || 'front';
+    if (S.l8Side) {
+      img = l8HandImages[S.l8Side]; maxSide = 900;
+    } else if (S.l8Skeleton) {
+      img = l8Angle === 'right' && l8QueenUnderRightImg && l8QueenUnderRightImg.naturalWidth ? l8QueenUnderRightImg
+        : l8Angle === 'left' && l8QueenUnderLeftImg && l8QueenUnderLeftImg.naturalWidth ? l8QueenUnderLeftImg
+        : l8QueenTorsoUnderImg;
+      maxSide = 1600;
+    } else if (S.l8Head || S.l8Torso) {
+      if (angle === 'right') { img = l8QueenRightImg; maxSide = 1000; }
+      else if (angle === 'left') { img = l8QueenLeftImg; maxSide = 1000; }
+      else if (S.l8Head) { img = l8QueenImg; maxSide = 1600; }
+      else img = l8QueenTorsoImg;
+    }
+    if (!img || !img.naturalWidth || !S.bricks || !S.bricks.length) return null;
+    const sc = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const iw = Math.max(1, Math.round(img.naturalWidth * sc));
+    const ih = Math.max(1, Math.round(img.naturalHeight * sc));
+    let minY = 0, maxY = ih;
+    if (S.l8Head) maxY = Math.min(ih, Math.ceil(ih * (l8HeadFrac + .025) / S.cell) * S.cell);
+    else if (S.l8Torso) {
+      let a = Infinity, b = -Infinity;
+      for (const br of S.bricks) {
+        a = Math.min(a, br.iy * S.cell);
+        b = Math.max(b, (br.iy + (br.ch || 1)) * S.cell);
+      }
+      minY = Math.max(0, Math.floor(a - S.cell));
+      maxY = Math.min(ih, Math.ceil(b + S.cell));
+    }
+    const rh = Math.max(1, maxY - minY);
+    let k = S.fitScale * Math.min(dpr || 1, 2);
+    k = Math.min(k, S.l8Head ? 5 : Math.max(1.5, img.naturalWidth / iw));
+    k = Math.min(k, Math.sqrt(1100000 / (iw * rh)));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.ceil(iw * k));
+    c.height = Math.max(1, Math.ceil(rh * k));
+    const g = c.getContext('2d');
+    const kx = c.width / iw, ky = c.height / rh;
+    const source = l8Opaque(img);
+    g.drawImage(source, 0, minY / ih * source.height, source.width, rh / ih * source.height, 0, 0, c.width, c.height);
+    const V = { S, bricks: S.bricks, c, g, img, iw, ih, minY, rh, kx, ky, state: new Uint8Array(S.bricks.length), suppress: false };
+    for (let i = 0; i < S.bricks.length; i++) {
+      const br = S.bricks[i];
+      V.state[i] = br.alive && !br.falling && !br.settled ? 1 : 0;
+    }
+
+    if (S.l8Torso && !S.l8Side) {
+      // Keep the original armor regions, using pixel colors instead of flat brick colors.
+      // The exposed chest remains the endoskeleton.
+      const w = c.width, h = c.height;
+      const im = g.getImageData(0, 0, w, h), d = im.data;
+      const occupied = new Uint8Array(S.cols * S.rows);
+      for (const br of S.bricks) {
+        const cells = br.cells || [br];
+        for (const q of cells) occupied[q.iy * S.cols + q.ix] = 1;
+      }
+      const colCell = new Int32Array(w);
+      for (let x = 0; x < w; x++) colCell[x] = Math.floor((x + .5) / kx / S.cell);
+      for (let y = 0; y < h; y++) {
+        const iy = Math.floor((minY + (y + .5) / ky) / S.cell);
+        for (let x = 0; x < w; x++) {
+          const ix = colCell[x], p = (y * w + x) * 4;
+          if (!d[p + 3]) continue;
+          const own = ix < S.cols && iy < S.rows && occupied[iy * S.cols + ix];
+          if (!S.l8ArmorRest) {
+            // Chest armor underneath is the same full image; overlay only living chest plates.
+            if (!own) d[p + 3] = 0;
+            continue;
+          }
+          const r = d[p], gg = d[p + 1], b = d[p + 2];
+          const lum = .299 * r + .587 * gg + .114 * b;
+          const red = r > 70 && r > gg * 1.35 && r > b * 1.35 && lum < 105;
+          const armor = lum >= 105 || (r > 140 && gg > 100 && b < r * .95 && r + gg > b * 2);
+          if (red || (!armor && !own)) d[p + 3] = 0;
+          else if (!own) {
+            // Smooth the armor boundary by including adjacent armor-colored pixels.
+            let near = false;
+            for (let oy = -1; oy <= 1 && !near; oy++) for (let ox = -1; ox <= 1; ox++) {
+              const nx = ix + ox, ny = iy + oy;
+              if (nx >= 0 && ny >= 0 && nx < S.cols && ny < S.rows && occupied[ny * S.cols + nx]) { near = true; break; }
+            }
+            if (!near) d[p + 3] = 0;
+          }
+        }
+      }
+      g.putImageData(im, 0, 0);
+    }
+    const dead = [];
+    for (let i = 0; i < S.bricks.length; i++) if (!V.state[i]) dead.push(S.bricks[i]);
+    l8EraseVisual(V, dead);
+    S.l8Visual = V;
+    return V;
+  }
+
+  function l8CellBounds(V, br) {
+    const S = V.S, cs = S.cell;
+    const x0 = Math.round(br.ix * cs * V.kx);
+    const y0 = Math.round((br.iy * cs - V.minY) * V.ky);
+    const x1 = Math.round((br.ix + (br.cw || 1)) * cs * V.kx);
+    const y1 = Math.round(((br.iy + (br.ch || 1)) * cs - V.minY) * V.ky);
+    return [x0, y0, x1, y1];
+  }
+
+  function l8EraseVisual(V, list) {
+    if (!list.length) return;
+    const g = V.g;
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = '#000';
+    // Draw each rectangle directly to avoid accumulation of huge paths.
+    for (const br of list) {
+      const r = l8CellBounds(V, br);
+      g.fillRect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+    }
+    g.restore();
+  }
+
+  function l8LocalToWorld(S, x, y) {
+    const dx = S.structureDX || 0, dy = S.structureDY || 0;
+    const a = S.l8Side ? (S.structureAngle || 0) : 0;
+    if (!a) return { x: x + dx, y: y + dy };
+    const V = S.l8Visual;
+    const cx = V ? S.originX + V.iw * S.fitScale / 2 : S.originX;
+    const cy = V ? S.originY + V.ih * S.fitScale / 2 : S.originY;
+    const lx = x - cx, ly = y - cy;
+    return { x: cx + dx + lx * Math.cos(a) - ly * Math.sin(a), y: cy + dy + lx * Math.sin(a) + ly * Math.cos(a) };
+  }
+
+  function l8MakeVisualChunks(V, list, collapse) {
+    if (!list.length) return;
+    const S = V.S;
+    // Group nearby detached pieces into rigid plates cut from the full image.
+    let tilePx = collapse ? 110 : 46;
+    const fits = Math.max(.001, S.fitScale * S.cell);
+    if (list.length > 1800) tilePx = Math.max(tilePx, 150);
+    const tile = Math.max(2, Math.round(tilePx / fits));
+    const groups = new Map();
+    for (const br of list) {
+      const key = Math.floor(br.ix / tile) + ':' + Math.floor(br.iy / tile);
+      let arr = groups.get(key);
+      if (!arr) { arr = []; groups.set(key, arr); }
+      arr.push(br);
+    }
+    let groupsArr = Array.from(groups.values());
+    const maxNew = collapse ? 16 : 8;
+    if (groupsArr.length > maxNew) {
+      groupsArr.sort((a, b) => b.length - a.length);
+      groupsArr = groupsArr.slice(0, maxNew);
+    }
+    for (const group of groupsArr) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const br of group) {
+        const r = l8CellBounds(V, br);
+        x0 = Math.min(x0, r[0]); y0 = Math.min(y0, r[1]);
+        x1 = Math.max(x1, r[2]); y1 = Math.max(y1, r[3]);
+      }
+      x0 = Math.max(0, x0); y0 = Math.max(0, y0);
+      x1 = Math.min(V.c.width, x1); y1 = Math.min(V.c.height, y1);
+      if (x1 <= x0 || y1 <= y0) continue;
+      const sw = x1 - x0, sh = y1 - y0;
+      const c = document.createElement('canvas');
+      const shrink = Math.min(1, 320 / Math.max(sw, sh));
+      c.width = Math.max(1, Math.ceil(sw * shrink));
+      c.height = Math.max(1, Math.ceil(sh * shrink));
+      const g = c.getContext('2d');
+      g.scale(c.width / sw, c.height / sh);
+      g.beginPath();
+      for (const br of group) {
+        const r = l8CellBounds(V, br);
+        g.rect(r[0] - x0, r[1] - y0, r[2] - r[0], r[3] - r[1]);
+      }
+      g.clip();
+      g.drawImage(V.c, x0, y0, sw, sh, 0, 0, sw, sh);
+      const lx = S.originX + x0 / V.kx * S.fitScale;
+      const ly = S.originY + (V.minY + y0 / V.ky) * S.fitScale;
+      const w = sw / V.kx * S.fitScale, h = sh / V.ky * S.fitScale;
+      const p = l8LocalToWorld(S, lx + w / 2, ly + h / 2);
+      if (p.x + w < -40 || p.x - w > W + 40 || p.y + h < -40 || p.y - h > H + 40) continue;
+      l8VisualChunks.push({
+        c, x: p.x, y: p.y, w, h,
+        vx: (Math.random() < .5 ? -1 : 1) * (35 + Math.random() * 75), vy: -15 + Math.random() * 65,
+        rot: S.l8Side ? (S.structureAngle || 0) : 0,
+        vr: (Math.random() - .5) * 2.2,
+        age: 0, broken: false, landed: false
+      });
+    }
+    while (l8VisualChunks.length > 48) l8VisualChunks.shift();
+  }
+
+  function l8VisualSync(S, collapse) {
+    const V = l8VisualInit(S);
+    if (!V) return null;
+    // Use live offsets for the currently applied structure.
+    if (S.bricks === bricks) {
+      S.structureDX = structureDX; S.structureDY = structureDY;
+      S.structureAngle = structureAngle;
+    }
+    let changed = null, revived = false;
+    const arr = S.bricks;
+    for (let i = 0; i < arr.length; i++) {
+      const br = arr[i];
+      const on = br.alive && !br.falling && !br.settled ? 1 : 0;
+      if (on !== V.state[i]) {
+        if (on) revived = true;
+        else (changed || (changed = [])).push(br);
+        V.state[i] = on;
+      }
+    }
+    if (revived) {
+      S.l8Visual = null;
+      return l8VisualInit(S);
+    }
+    if (changed) {
+      const transition = collapse || l8Phase === 'fade' || (l8Phase === 'torso' && (l8ChestAutoDone && l8TorsoStage === 'chest' || l8ArmorBurst));
+      if (!V.suppress) l8MakeVisualChunks(V, changed, !!transition || changed.length > 300);
+      l8EraseVisual(V, changed);
+    }
+    V.suppress = false;
+    return V;
+  }
+
+  function l8DrawVisualStructure() {
+    if (!level().queenBoss) return false;
+    const S = l8CurrentStructure();
+    if (!S) return false;
+    const V = l8VisualSync(S);
+    if (!V) return false;
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    if (structureUsesRotation() && (structureDX || structureDY || structureAngle)) {
+      const { cx0, cy0, cx, cy } = structureCenters();
+      ctx.translate(cx, cy);
+      ctx.rotate(structureAngle);
+      ctx.translate(-cx0, -cy0);
+    } else ctx.translate(structureDX, structureDY);
+    ctx.drawImage(V.c, S.originX, S.originY + V.minY * S.fitScale, V.iw * S.fitScale, V.rh * S.fitScale);
+    ctx.restore();
+    return true;
+  }
+
+  function l8SplitVisualChunk(c) {
+    const parts = [];
+    const w = c.c.width, h = c.c.height;
+    const cuts = [
+      [[0,0],[.58,0],[.43,.55],[0,.64]],
+      [[.58,0],[1,0],[1,1],[.57,.62],[.43,.55]],
+      [[0,.64],[.43,.55],[.57,.62],[1,1],[0,1]]
+    ];
+    for (let i = 0; i < cuts.length; i++) {
+      const poly = cuts[i];
+      let a = 1, b = 1, d = 0, e = 0;
+      for (const p of poly) { a = Math.min(a,p[0]); b = Math.min(b,p[1]); d = Math.max(d,p[0]); e = Math.max(e,p[1]); }
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.ceil(w * (d-a)));
+      cv.height = Math.max(1, Math.ceil(h * (e-b)));
+      const g = cv.getContext('2d');
+      g.beginPath();
+      poly.forEach((p, j) => {
+        const x = (p[0]-a)/(d-a)*cv.width, y = (p[1]-b)/(e-b)*cv.height;
+        if (j) g.lineTo(x,y); else g.moveTo(x,y);
+      });
+      g.closePath(); g.clip();
+      g.drawImage(c.c, a*w, b*h, (d-a)*w, (e-b)*h, 0, 0, cv.width, cv.height);
+      const ox = ((a+d)/2-.5)*c.w, oy = ((b+e)/2-.5)*c.h;
+      parts.push({
+        c: cv,
+        x: c.x + ox*Math.cos(c.rot)-oy*Math.sin(c.rot),
+        y: c.y + ox*Math.sin(c.rot)+oy*Math.cos(c.rot),
+        w: c.w*(d-a), h: c.h*(e-b),
+        vx: c.vx*.35 + (i-1)*55, vy: -70-Math.random()*65,
+        rot: c.rot, vr: (i-1)*3 + (Math.random()-.5),
+        age: 0, broken: true, landed: false
+      });
+    }
+    return parts;
+  }
+
+  function l8UpdateVisualChunks(dt) {
+    if (!l8VisualChunks.length) return;
+    const floor = Math.min(H - 4, l8RooftopGroundY > 0 ? l8RooftopGroundY : H * .88);
+    for (let i = l8VisualChunks.length - 1; i >= 0; i--) {
+      const c = l8VisualChunks[i];
+      c.age += dt;
+      if (!c.landed) {
+        c.vy += 1000 * dt;
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+        c.rot += c.vr * dt;
+        const half = (Math.abs(Math.cos(c.rot))*c.h + Math.abs(Math.sin(c.rot))*c.w) / 2;
+        if (c.vy > 0 && c.y + half >= floor) {
+          c.y = floor - half;
+          if (!c.broken && Math.max(c.w, c.h) > 18) {
+            l8VisualChunks.splice(i, 1, ...l8SplitVisualChunk(c));
+            continue;
+          }
+          c.landed = true;
+          c.age = 0;
+        }
+      }
+      if ((c.landed && c.age > 2.5) || c.y - Math.max(c.w,c.h) > H || c.age > 8) l8VisualChunks.splice(i,1);
+    }
+    while (l8VisualChunks.length > 60) l8VisualChunks.shift();
+  }
+
+  function l8DrawVisualChunks() {
+    if (!level().queenBoss) return;
+    ctx.save();
+    ctx.globalAlpha = 1;
+    if (ctx.globalCompositeOperation !== 'destination-out') ctx.globalCompositeOperation = 'source-over';
+    ctx.imageSmoothingEnabled = true;
+    for (const c of l8VisualChunks) {
+      ctx.save();
+      ctx.translate(c.x,c.y); ctx.rotate(c.rot);
+      ctx.drawImage(c.c,-c.w/2,-c.h/2,c.w,c.h);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+
+  let l8LampSprites = null;
+  let l8LampOff = {};
+  function l8LampSprite(color) {
+    if (!l8LampSprites) l8LampSprites = {};
+    if (!l8LampSprites[color]) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const gr = g.createRadialGradient(32,32,0,32,32,32);
+      gr.addColorStop(0,'rgba(' + color + ',.95)');
+      gr.addColorStop(.18,'rgba(' + color + ',.55)');
+      gr.addColorStop(.48,'rgba(' + color + ',.18)');
+      gr.addColorStop(1,'rgba(' + color + ',0)');
+      g.fillStyle=gr; g.fillRect(0,0,64,64);
+      l8LampSprites[color]=c;
+    }
+    return l8LampSprites[color];
+  }
+
+  function l8BrickNearUV(S,u,v,radius) {
+    if (!S || !S.l8Visual) return null;
+    const V=S.l8Visual;
+    const ix=Math.floor(u*V.iw/S.cell), iy=Math.floor(v*V.ih/S.cell);
+    const r=radius == null ? 1 : radius;
+    let best=null, bd=Infinity;
+    for(let y=iy-r;y<=iy+r;y++) for(let x=ix-r;x<=ix+r;x++) {
+      if(x<0||y<0||x>=S.cols||y>=S.rows) continue;
+      const id=S.grid[y*S.cols+x];
+      if(!(id>=0)) continue;
+      const br=S.bricks[id];
+      if(!br) continue;
+      const d=(x-ix)*(x-ix)+(y-iy)*(y-iy);
+      if(d<bd){bd=d;best={br,id};}
+    }
+    return best;
+  }
+
+  // Remember the brick at each lamp, because destroyed bricks leave the collision grid.
+  function l8BindLamp(S,key,u,v) {
+    if(!S) return null;
+    if(!S.l8LampBindings) S.l8LampBindings={};
+    if(!(key in S.l8LampBindings)) {
+      const hit=l8BrickNearUV(S,u,v,Math.max(2,Math.ceil(12/Math.max(1,S.cellScreen))));
+      S.l8LampBindings[key]=hit ? hit.br : null;
+    }
+    return S.l8LampBindings[key];
+  }
+
+  function l8LampAlive(br) { return !!(br && br.alive && !br.falling && !br.settled); }
+
+  function l8LampPoints() {
+    if(!level().queenBoss || l8Finale) return [];
+    const out=[];
+    const q=l8QueenDrawParams();
+    if(!q) return out;
+    const add=(x,y,r,color,dark)=>out.push({x,y,r,color:color||'255,45,30',dark:!!dark});
+    const S=structures[0];
+    if(l8Skel) {
+      if(S && S.l8Skeleton && S.l8Visual) {
+        for(const reg of ['head']) {
+          const alive=S.bricks.some(b=>b.skelRegion===reg && l8LampAlive(b));
+          if(alive && (l8Skel.stage==='hold'||l8Skel.stage==='crumble')) {
+            const V=S.l8Visual;
+            for(const [u,v] of [[.469,.076],[.514,.075]]) {
+              if(l8Angle==='front') add(S.originX+u*V.iw*S.fitScale,S.originY+v*V.ih*S.fitScale,9);
+            }
+          }
+        }
+      }
+      return out;
+    }
+    for(let i=0;i<2;i++) {
+      const e=l8EyeWorldPos(i,l8Phase==='head');
+      let on=true;
+      if(l8Phase==='head' && S && S.l8Head) {
+        const key='head-eye-'+i;
+        const u=(e.x-q.dx)/q.dw, v=(e.y-q.dy)/q.dh;
+        if(S.l8Visual) {
+          const br=l8BindLamp(S,key,u,v);
+          if(br && !l8LampAlive(br)) l8LampOff[key]=true;
+          if(!br) {
+            // No exact eye brick: switch off once most surrounding head armor is gone.
+            let total=0,live=0;
+            for(const b of S.bricks) {
+              if(Math.abs(b.x-e.x)<24 && Math.abs(b.y-e.y)<24){total++;if(l8LampAlive(b))live++;}
+            }
+            if(total && live<total*.2) l8LampOff[key]=true;
+          }
+        }
+        on=!l8LampOff[key];
+      } else if(l8Phase==='torso') {
+        on=l8TorsoStage!=='armor' || !l8LampOff.torsoDone;
+        if(l8TorsoStage==='armor' && S && S.l8Torso && S.l8Visual) {
+          // Once the chest armor is gone, the skull remains visible; its eyes stay lit.
+          on=true;
+        }
+      } else if(l8Phase==='fade'||l8Phase==='flash') on=false;
+      add(e.x,e.y,Math.max(9,Math.min(23,q.dw*.025)),'255,45,30',!on);
+    }
+
+    if(l8Phase!=='torso') {
+      const gems = l8Angle==='right' || l8Angle==='left' ? [] : [[.401,.206,.018]];
+      for(const [u,v,r] of gems) add(q.dx+u*q.dw,q.dy+v*q.dh,Math.max(10,q.dw*r));
+    } else if(S && S.l8Torso && S.l8Visual) {
+      const gems=l8Angle==='right' ? [[.58,.423,0]] : l8Angle==='left' ? [[.42,.427,0]] : [[.499,.21,1],[.50,.36,2]];
+      for(const [u,v,id] of gems) {
+        const key='chest-'+id;
+        if(l8TorsoStage==='chest') {
+          const br=l8BindLamp(S,key,u,v);
+          if(br && !l8LampAlive(br)) l8LampOff[key]=true;
+        } else l8LampOff[key]=true;
+        add(q.dx+u*q.dw,q.dy+v*q.dh,12,'255,55,35',!!l8LampOff[key]);
+      }
+    }
+    if(l8Phase==='hands') {
+      for(const Hnd of structures) {
+        if(!Hnd || !Hnd.l8Side || !Hnd.l8Visual) continue;
+        const V=Hnd.l8Visual;
+        const u=Hnd.l8Side==='left'?.727:.273, v=.486;
+        const br=l8BindLamp(Hnd,'hand',u,v);
+        const on=br ? l8LampAlive(br) : false;
+        const p=l8LocalToWorld(Hnd,Hnd.originX+u*V.iw*Hnd.fitScale,Hnd.originY+v*V.ih*Hnd.fitScale);
+        if(br) add(p.x,p.y,12,'255,50,35',!on);
+      }
+    }
+    return out;
+  }
+
+  function l8NightLampLights(dc) {
+    for(const l of l8LampPoints()) if(!l.dark) nightPunch(dc,l.x,l.y,l.r*2.8,.48);
+  }
+
+  function l8NightLampOverlay() {
+    if(!level().queenBoss) return;
+    ctx.save();
+    for(const l of l8LampPoints()) {
+      if(l.dark) {
+        ctx.globalCompositeOperation='source-over';
+        ctx.globalAlpha=.62;
+        ctx.fillStyle='rgb(12,12,18)';
+        ctx.beginPath();ctx.arc(l.x,l.y,Math.max(2,l.r*.28),0,Math.PI*2);ctx.fill();
+      } else {
+        ctx.globalCompositeOperation='lighter';
+        ctx.globalAlpha=.48;
+        const r=l.r*1.7;
+        ctx.drawImage(l8LampSprite(l.color),l.x-r,l.y-r,r*2,r*2);
+      }
+    }
+    ctx.restore();
+  }
+
   function drawOneBrickLayer(layerCanvas) {
     if (!layerCanvas) return;
     const flying = structureUsesRotation();
@@ -16371,7 +17052,9 @@
         hdWithDual('lower', () => drawOneBrickLayer(hdLayerForActive()));
         hdWithDual('upper', () => drawOneBrickLayer(hdLayerForActive()));
       } else if (hdEnabled()) drawOneBrickLayer(hdLayerForActive());
-      else {
+      else if (level().queenBoss && l8DrawVisualStructure()) {
+        // Full-image Queen structure.
+      } else {
         // Seal small antialiased seams between adjacent legacy bricks.
         // Masking passes need only one draw.
         const passes = ctx.globalCompositeOperation === 'destination-out' || ctx !== mainCanvasContext ? 1 : 2;
@@ -16413,7 +17096,7 @@
       if (!level().queenBoss) drawStructureLayer();
       if (!level().queenBoss || bricks.length) drawLooseBricks();
     }
-    if (level().queenBoss) drawL8Debris();
+    if (level().queenBoss) { l8DrawVisualChunks(); drawL8Debris(); }
   }
 
   function nightActive() {
@@ -16567,6 +17250,16 @@
           nightBgRect.dw * sc, nightBgRect.dh * sc * m.height / nightBgMask.height);
       } else {
         dc.drawImage(nightBgMask, nightBgRect.dx * sc, nightBgRect.dy * sc, nightBgRect.dw * sc, nightBgRect.dh * sc);
+        if (level().queenBoss && nightBgRect.mirrored) {
+          for (const side of [-1, 1]) {
+            const edge = (side < 0 ? nightBgRect.dx : nightBgRect.dx + nightBgRect.dw) * sc;
+            dc.save();
+            dc.translate(edge, nightBgRect.dy * sc);
+            dc.scale(-1, 1);
+            dc.drawImage(nightBgMask, side < 0 ? 0 : -nightBgRect.dw * sc, 0, nightBgRect.dw * sc, nightBgRect.dh * sc);
+            dc.restore();
+          }
+        }
       }
     }
   }
@@ -17153,6 +17846,7 @@
     dc.globalCompositeOperation = 'destination-out';
     nightRevealMaskedBackground(dc, pad, dw, dh);
     nightMultiLights(dc);
+    if (level().queenBoss) l8NightLampLights(dc);
 
     if (nightVisorOn()) {
       if (level().nightEye.softLamp) nightSoftLampLight(dc);
@@ -17290,6 +17984,7 @@
       ctx.restore();
     }
     nightMultiOverlay();
+    if (level().queenBoss) l8NightLampOverlay();
   }
 
   function draw() {
@@ -17369,7 +18064,7 @@
     if (structures.length) eachStructure(() => drawLooseBricks());
     else if (!level().queenBoss) drawLooseBricks();
     drawParticles();
-    if (level().queenBoss) drawL8Debris();
+    if (level().queenBoss) { l8DrawVisualChunks(); drawL8Debris(); }
     if (level().queenBoss) drawL8EyeLasers();
     drawBombs();
     drawBombExplosions();
@@ -17689,7 +18384,7 @@
         if (level().queenBoss) {
           l8BgRooftopImg = img;
           loads.push(
-            loadBgSrc('bg-level8-torso.jpg')
+            loadBgSrc(nightActive() && level().nightBgTorso ? level().nightBgTorso : 'bg-level8-torso.jpg')
               .then((t) => { l8BgTorsoImg = t; })
               .catch(() => { l8BgTorsoImg = null; })
           );
