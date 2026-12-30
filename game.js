@@ -15,7 +15,8 @@
     {
       id: 1, name: 'Nivel 1', mech: 'mech-level1.png', bg: 'bg.jpg', nightBg: 'bg-level1-night.webp?v=136',
       spriteAnim: true,
-      hdBricks: true,
+      hdBricks: true, electrical: true,
+      nightEye: { cells: [26, 9, 33, 14], pos: [[308.4, 150.4], [380.4, 152.8], [380.4, 147.6], [380.2, 248.9]], color: '255,170,60', outer: '255,90,20', rx: 18, ry: 7 },
       animFrames: [
         { src: 'mech-level1.png?v=108',        offsetX: 71 },
         { src: 'mech-level1-step-r.png?v=108', offsetX: 0 },
@@ -43,8 +44,11 @@
       paddleScale: 1.0, groundFrac: 0.93, dodge: false,
     },
     {
-      id: 2, name: 'Nivel 2', mech: 'mech-level2.png', bg: 'bg-level2.jpg',
+      id: 2, name: 'Nivel 2', mech: 'mech-level2.png', bg: 'bg-level2.jpg', nightBg: 'bg-level2-night.webp?v=138',
       spriteAnim: true,
+      hdBricks: true, electrical: true,
+      nightBgFrame: { zoom: 1.02, x: 0.10, y: 0 }, nightBgReveal: 0.16,
+      nightEye: { cells: [32, 6, 32, 6], trackPoses: true, pos: [[536.5, 103.5], [499.0, 123.7], [519.5, 108.5], [506.6, 142.0]], virtual: true, color: '255,95,125', rx: 7, ry: 7, glowRadius: 8 },
       animFrames: [
         { src: 'mech-level2.png?v=109',        offsetX: 216 },
         { src: 'mech-level2-step-r.png?v=109', offsetX: 0 },
@@ -214,10 +218,9 @@
   })();
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // Descarga eléctrica visual. Reutilizable: añadir niveles a ELEC_LEVELS.
+  // Descarga eléctrica visual. Reutilizable: activar electrical en la configuración del nivel.
   // No modifica colisiones, daño, vidas, puntuación ni el azar del juego.
   // ═══════════════════════════════════════════════════════════════════════════
-  const ELEC_LEVELS = [1];
   const elecFrequent = (() => {
     try { return new URLSearchParams(location.search).get('rayos') === '1'; }
     catch (_) { return false; }
@@ -236,7 +239,7 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
   function elecRange(a, b) { return a + (b - a) * elecRnd(); }
-  function elecEnabled() { return ELEC_LEVELS.indexOf(level().id) >= 0; }
+  function elecEnabled() { return !!(level().electrical); }
   function elecReset() {
     elecShorts = []; elecSparks = []; elecBolts = [];
     elecShortNext = 0; elecBoltNext = 0;
@@ -15478,13 +15481,19 @@
     // Plaza/pavimento abajo (~92%): alineado con pies del mech (groundY)
     const groundFrac = level().groundFrac != null ? level().groundFrac : 0.93;
     const needH = Math.max(H * 1.35, (groundY + H * 0.45) / groundFrac);
-    const scale = Math.max(W / iw, needH / ih) * 1.18;
+    let scale = Math.max(W / iw, needH / ih) * 1.18;
+    const nightFrame = nightActive() && bgImg.src.includes(level().nightBg) ? level().nightBgFrame : null;
+    if (nightFrame) scale = Math.max(W / iw, H / ih) * (nightFrame.zoom || 1.04);
     const dw = iw * scale, dh = ih * scale;
     // Solo pan horizontal suave; vertical fijo al suelo bajo los pies
-    const drift = Math.sin(bgT * 0.045) * Math.min(28, (dw - W) * 0.08);
-    const dx = -(dw - W) * 0.5 + drift;
+    const drift = Math.sin(bgT * 0.045) * Math.min(nightFrame ? 6 : 28, (dw - W) * 0.08);
+    let dx = -(dw - W) * 0.5 + drift;
     // Un pelín más arriba para que los pies “pisen” el pavimento
-    const dy = groundY - groundFrac * dh + brickPx * 0.5;
+    let dy = groundY - groundFrac * dh + brickPx * 0.5;
+    if (nightFrame) {
+      dx = Math.min(0, Math.max(W - dw, -(dw - W) * nightFrame.x + drift));
+      dy = Math.min(0, Math.max(H - dh, -(dh - H) * nightFrame.y));
+    }
     ctx.drawImage(bgImg, dx, dy, dw, dh);
     if (nightActive()) nightBgRect = { dx, dy, dw, dh };
     // L6 head-turn: ruined corridor wipes in from the right (looking right)
@@ -15635,14 +15644,28 @@
   function nightMarkVisor() {
     if (nightVisorKeys || !bricks || !bricks.length) return;
     nightVisorKeys = [];
+    const eye = level().nightEye;
+    if (!eye) return;
+    const c = eye.cells;
+    const poseCells = new Set();
+    if (eye.trackPoses) {
+      const defs = level().animFrames || [];
+      const vw = level().animVirtW || 980, vh = level().animVirtH || 1168;
+      eye.pos.forEach((p, f) => {
+        const dx = eye.virtual ? 0 : ((defs[f] && defs[f].offsetX) || 0);
+        const dy = eye.virtual ? 0 : ((defs[f] && defs[f].offsetY) || 0);
+        const ix = Math.floor((p[0] + dx) / vw * cols), iy = Math.floor((p[1] + dy) / vh * rows);
+        poseCells.add(ix + ',' + iy);
+      });
+    }
     for (const br of bricks) {
       if (!br || br.ix == null) continue;
-      if (br.ix >= 26 && br.ix <= 33 && br.iy >= 9 && br.iy <= 14) nightVisorKeys.push(br);
+      if ((br.ix >= c[0] && br.ix <= c[2] && br.iy >= c[1] && br.iy <= c[3]) || poseCells.has(br.ix + ',' + br.iy)) nightVisorKeys.push(br);
     }
   }
 
   function nightVisorOn() {
-    if (nightVisorOff) return false;
+    if (nightVisorOff || !level().nightEye) return false;
     nightMarkVisor();
     if (!nightVisorKeys) return true;
     for (const br of nightVisorKeys) {
@@ -15653,18 +15676,11 @@
 
   function nightVisorPos() {
     const f = (sa && sa.active) | 0;
+    const eye = level().nightEye;
     const defs = level().animFrames || [];
-    const dx = (defs[f] && defs[f].offsetX) || 0;
-    const dy = (defs[f] && defs[f].offsetY) || 0;
-    const img = hd && hd.frames ? null : null;
-    // visor centers in source pixels, then placed with the same offset used to pack frames
-    const src = [
-      [308.4, 150.4],
-      [380.4, 152.8],
-      [380.4, 147.6],
-      [380.2, 248.9],
-    ];
-    const p = src[f] || src[0];
+    const dx = eye.virtual ? 0 : ((defs[f] && defs[f].offsetX) || 0);
+    const dy = eye.virtual ? 0 : ((defs[f] && defs[f].offsetY) || 0);
+    const p = eye.pos[f] || eye.pos[0];
     const vw = (level().animVirtW || 980);
     const vh = (level().animVirtH || 1168);
     const gw = cols * cellScreen, gh = rows * cellScreen;
@@ -15701,7 +15717,8 @@
           // Moon and distant lamps remain dimly visible; everything else stays dark.
           const a = Math.max(0, Math.min(1, (l - 65) / 100));
           d[i] = d[i+1] = d[i+2] = 255;
-          d[i+3] = Math.round(a * 190);
+          const baseReveal = level().nightBgReveal || 0;
+          d[i+3] = Math.round(Math.min(255, baseReveal * 255 + a * 190 * (1 - baseReveal)));
         }
         g.putImageData(im, 0, 0);
         nightBgMask = c;
@@ -15855,12 +15872,14 @@
       const v = nightVisorPos();
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      const g = ctx.createRadialGradient(v.x, v.y, 1, v.x, v.y, 16);
-      g.addColorStop(0, 'rgba(255,170,60,0.85)');
-      g.addColorStop(1, 'rgba(255,90,20,0)');
+      const eye = level().nightEye;
+      const gr = eye.glowRadius || 16;
+      const g = ctx.createRadialGradient(v.x, v.y, 1, v.x, v.y, gr);
+      g.addColorStop(0, 'rgba(' + eye.color + ',0.85)');
+      g.addColorStop(1, 'rgba(' + (eye.outer || eye.color) + ',0)');
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.ellipse(v.x, v.y, 18, 7, 0, 0, Math.PI * 2);
+      ctx.ellipse(v.x, v.y, eye.rx, eye.ry, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
