@@ -13,7 +13,7 @@
   const MIN_BRICKS = 7000;
   const LEVELS = [
     {
-      id: 1, name: 'Nivel 1', mech: 'mech-level1.png', bg: 'bg.jpg',
+      id: 1, name: 'Nivel 1', mech: 'mech-level1.png', bg: 'bg.jpg', nightBg: 'bg-level1-night.webp?v=136',
       spriteAnim: true,
       hdBricks: true,
       animFrames: [
@@ -212,6 +212,637 @@
       return Math.max(0, Math.min(1, v));
     } catch (_) { return base; }
   })();
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // Descarga eléctrica visual. Reutilizable: añadir niveles a ELEC_LEVELS.
+  // No modifica colisiones, daño, vidas, puntuación ni el azar del juego.
+  // ═══════════════════════════════════════════════════════════════════════════
+  const ELEC_LEVELS = [1];
+  const elecFrequent = (() => {
+    try { return new URLSearchParams(location.search).get('rayos') === '1'; }
+    catch (_) { return false; }
+  })();
+  let elecShorts = [], elecSparks = [], elecBolts = [];
+  let elecTime = 0, elecPrev = 0;
+  let elecShortNext = 0, elecBoltNext = 0;
+  let elecScreenTimes = [], elecScreenAge = 100;
+  let elecSprites = null;
+  let elecSeed = (Date.now() ^ 0x5bd1e995) >>> 0;
+  function elecRnd() {
+    elecSeed = (elecSeed + 0x6D2B79F5) >>> 0;
+    let t = elecSeed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  function elecRange(a, b) { return a + (b - a) * elecRnd(); }
+  function elecEnabled() { return ELEC_LEVELS.indexOf(level().id) >= 0; }
+  function elecReset() {
+    elecShorts = []; elecSparks = []; elecBolts = [];
+    elecShortNext = 0; elecBoltNext = 0;
+    elecScreenAge = 100; elecPrev = 0;
+  }
+  function elecAttached(br) { return !!(br && br.alive && !br.falling && !br.settled); }
+  function elecVisible(br) {
+    if (!elecAttached(br)) return false;
+    if (sa && sa.vis && br.key != null) {
+      const vm = saVisFor(sa, br, sa.active);
+      if (!vm || !vm[br.key]) return false;
+    }
+    const x = br.x + br.w / 2, y = br.y + br.h / 2;
+    return x >= 2 && x <= W - 2 && y >= 2 && y <= H - 2;
+  }
+  function elecAnchor(br) {
+    let ax = 0.5, ay = 0.5;
+    if (hdEnabled() && hd.maps && hd.maps[sa.active] && br.ix != null) {
+      const m = hd.maps[sa.active];
+      const x0 = hd.ex[br.ix], x1 = hd.ex[br.ix + 1];
+      const y0 = hd.ey[br.iy], y1 = hd.ey[br.iy + 1];
+      let found = false;
+      for (let j = 0; j < 5 && !found; j++) {
+        for (let i = 0; i < 5; i++) {
+          const u = [0.5, 0.25, 0.75, 0.1, 0.9][i];
+          const v = [0.5, 0.25, 0.75, 0.1, 0.9][j];
+          const x = Math.min(hd.vw - 1, Math.floor(x0 + (x1 - x0) * u));
+          const y = Math.min(hd.vh - 1, Math.floor(y0 + (y1 - y0) * v));
+          if (m.data[(y * hd.vw + x) * 4 + 3] > 160) { ax = u; ay = v; found = true; break; }
+        }
+      }
+      if (!found) return null;
+    }
+    return { br, ax, ay, owner: bricks, x: br.x + br.w * ax, y: br.y + br.h * ay };
+  }
+  function elecPos(a) {
+    if (elecVisible(a.br)) {
+      a.x = a.br.x + a.br.w * a.ax;
+      a.y = a.br.y + a.br.h * a.ay;
+    } else if (a.lastDX != null) {
+      a.x += structureDX - a.lastDX;
+      a.y += structureDY - a.lastDY;
+    }
+    a.lastDX = structureDX; a.lastDY = structureDY;
+    return a;
+  }
+  function elecPick(exclude, near, minD, maxD) {
+    let chosen = null, count = 0;
+    for (let i = 0; i < bricks.length; i++) {
+      const br = bricks[i];
+      if (br === exclude || !elecVisible(br)) continue;
+      if (near) {
+        const d = Math.hypot(br.x + br.w / 2 - near.x, br.y + br.h / 2 - near.y);
+        if (d < minD || d > maxD) continue;
+      }
+      count++;
+      if (elecRnd() * count < 1) chosen = br;
+    }
+    return chosen ? elecAnchor(chosen) : null;
+  }
+  function elecEnsureSprites() {
+    if (elecSprites) return;
+    function glow(rgb) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, 'rgba(' + rgb + ',1)');
+      gr.addColorStop(0.18, 'rgba(' + rgb + ',0.55)');
+      gr.addColorStop(0.45, 'rgba(' + rgb + ',0.16)');
+      gr.addColorStop(1, 'rgba(' + rgb + ',0)');
+      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+      return c;
+    }
+    elecSprites = {
+      yellow: glow('255,211,65'),
+      white: glow('255,252,225'),
+      orange: glow('255,133,30'),
+      blue: glow('100,155,255'),
+      warm: glow('255,135,45'),
+      red: glow('255,75,35'),
+      cyan: glow('65,220,255'),
+      ball: null, ballEmission: null,
+    };
+  }
+  function elecGlow(sprite, x, y, r, alpha) {
+    if (alpha <= 0.005 || r <= 0) return;
+    elecEnsureSprites();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.drawImage(elecSprites[sprite], x - r, y - r, r * 2, r * 2);
+    ctx.globalAlpha = 1;
+  }
+
+  function startShortCircuit(anchor) {
+    const a = anchor || elecPick();
+    if (!a) return null;
+    const dur = elecRange(0.3, 0.6);
+    const n = 2 + Math.floor(elecRnd() * 3);
+    const weights = [];
+    let sum = 0;
+    for (let i = 0; i < n - 1; i++) { const w = elecRange(0.65, 1.35); weights.push(w); sum += w; }
+    const bursts = [0];
+    let acc = 0;
+    for (const w of weights) {
+      acc += w;
+      bursts.push(0.03 + (dur - 0.09) * acc / sum);
+    }
+    const center = originX + cols * cellScreen * 0.43 + structureDX;
+    let dir = a.x < center ? -1 : 1;
+    if (elecRnd() < 0.25) dir = -dir;
+    const e = { a, age: 0, dur, bursts, next: 0, pulse: 0, dir, id: ++elecIds };
+    elecPos(a);
+    elecShorts.push(e);
+    if (elecShorts.length > 3) {
+      const old = elecShorts.shift();
+      elecSparks = elecSparks.filter(p => p.id !== old.id);
+    }
+    elecEmit(e);
+    return e;
+  }
+  let elecIds = 0;
+  function elecEmit(e) {
+    while (e.next < e.bursts.length && e.age + 1e-6 >= e.bursts[e.next]) {
+      const k = e.next++;
+      if (!elecVisible(e.a.br)) continue;
+      const p0 = elecPos(e.a);
+      const count = Math.floor(elecRange(17, 26));
+      const base = e.dir > 0 ? elecRange(-1.15, -0.25) : Math.PI + elecRange(0.25, 1.15);
+      for (let i = 0; i < count; i++) {
+        if (elecSparks.length >= 160) elecSparks.shift();
+        const spread = (elecRnd() + elecRnd() - 1) * 1.15;
+        const ang = base + spread;
+        const sp = elecRange(150, 490) * (k === 0 ? 1 : elecRange(0.75, 1.05));
+        const life = elecRange(0.22, 0.46);
+        elecSparks.push({
+          id: e.id, source: e.a.br, x: p0.x, y: p0.y,
+          vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp,
+          age: 0, life, width: elecRange(0.65, 1.35), bounces: 0,
+        });
+      }
+      e.pulse = elecRange(0.8, 1);
+    }
+  }
+
+  function elecMidpoint(p0, p1, levels, roughness) {
+    let pts = [{ x: p0.x, y: p0.y }, { x: p1.x, y: p1.y }];
+    for (let l = 0; l < levels; l++) {
+      const out = [pts[0]];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p = pts[i], q = pts[i + 1];
+        const dx = q.x - p.x, dy = q.y - p.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const off = (elecRnd() + elecRnd() + elecRnd() - 1.5) * 1.15 * d * roughness;
+        const t = elecRange(0.42, 0.58);
+        out.push({ x: p.x + dx * t - dy / d * off, y: p.y + dy * t + dx / d * off, }, q);
+      }
+      pts = out;
+    }
+    return pts;
+  }
+  function elecMakeBolt(dx, dy) {
+    const len = Math.hypot(dx, dy) || 1;
+    const main = elecMidpoint({ x: 0, y: 0 }, { x: dx, y: dy }, 6, 0.34);
+    const paths = [{ pts: main, w: 1 }];
+    const nb = 2 + Math.floor(elecRnd() * 3);
+    const heading = Math.atan2(dy, dx);
+    for (let i = 0; i < nb; i++) {
+      const idx = Math.floor(elecRange(0.12, 0.78) * (main.length - 1));
+      const p = main[idx];
+      const side = (i % 2 === 0 ? 1 : -1) * (elecRnd() < 0.25 ? -1 : 1);
+      const ang = heading + side * elecRange(0.3, 0.95);
+      const bl = len * elecRange(0.16, 0.38);
+      const branch = elecMidpoint(p, { x: p.x + Math.cos(ang) * bl, y: p.y + Math.sin(ang) * bl }, 4, 0.36);
+      paths.push({ pts: branch, w: elecRange(0.38, 0.52) });
+      if (i < 2 || elecRnd() < 0.5) {
+        const q = branch[Math.floor(branch.length * elecRange(0.3, 0.65))];
+        const a2 = ang - side * elecRange(0.25, 0.8);
+        const sl = bl * elecRange(0.3, 0.55);
+        paths.push({ pts: elecMidpoint(q, { x: q.x + Math.cos(a2) * sl, y: q.y + Math.sin(a2) * sl }, 3, 0.35), w: 0.22 });
+      }
+    }
+    return paths;
+  }
+  function startNaturalLightning(anchor, kind) {
+    const a = anchor || elecPick();
+    if (!a) return null;
+    elecPos(a);
+    const choices = ['air', 'ground', 'robot'];
+    kind = kind || choices[Math.floor(elecRnd() * choices.length)];
+    let tx = 0, ty = 0, target = null;
+    const outward = a.x < W * 0.46 ? -1 : 1;
+    if (kind === 'robot') {
+      target = elecPick(a.br, a, 65, 175);
+      if (target) { elecPos(target); tx = target.x; ty = target.y; }
+      else kind = 'air';
+    }
+    if (kind === 'ground') {
+      const gy = Math.min(H - 12, groundY || H * 0.85);
+      // A ground strike reaches the floor.
+      ty = gy;
+      tx = a.x + outward * elecRange(25, 110);
+      if (ty - a.y < 35) kind = 'air';
+    }
+    if (kind === 'air') {
+      const len = elecRange(105, 185);
+      const ang = outward > 0 ? elecRange(-1.25, 0.35) : Math.PI - elecRange(-1.25, 0.35);
+      tx = a.x + Math.cos(ang) * len;
+      ty = a.y + Math.sin(ang) * len;
+    }
+    tx = Math.max(8, Math.min(W - 8, tx));
+    ty = Math.max(8, Math.min(H - 8, ty));
+    if (Math.hypot(tx - a.x, ty - a.y) < 55) {
+      tx = a.x - outward * 110;
+      ty = Math.max(8, a.y - 65);
+    }
+    const dur = elecRange(0.2, 0.35);
+    const restrikes = elecRnd() < 0.5 ? 2 : 3;
+    const times = [0];
+    for (let i = 1; i <= restrikes; i++) times.push(dur * (i / (restrikes + 0.65)) + elecRange(-0.008, 0.008));
+    const dx = tx - a.x, dy = ty - a.y;
+    const base = elecMakeBolt(dx, dy);
+    const variants = [base];
+    for (let s = 1; s < times.length; s++) {
+      // A shared displacement field keeps branches connected during re-strikes.
+      const phase = elecRange(0, Math.PI * 2);
+      const v = base.map(path => ({
+        w: path.w,
+        pts: path.pts.map((p, j) => {
+          const d = Math.hypot(p.x, p.y);
+          const end = Math.hypot(p.x - dx, p.y - dy);
+          const taper = Math.min(1, d / 15, end / 15);
+          return {
+            x: p.x + taper * (2.6 * Math.sin(p.y * 0.09 + phase) + 1.2 * Math.sin(p.x * 0.21 - phase)),
+            y: p.y + taper * (2.6 * Math.sin(p.x * 0.08 - phase) + 1.2 * Math.sin(p.y * 0.19 + phase)),
+          };
+        }),
+      }));
+      variants.push(v);
+    }
+    const b = { a, target, kind, dx, dy, age: 0, dur, times, variants, baseDX: dx, baseDY: dy };
+    elecBolts.push(b);
+    if (elecBolts.length > 2) elecBolts.shift();
+    const now = performance.now();
+    elecScreenTimes = elecScreenTimes.filter(t => now - t < 1000);
+    if (elecScreenTimes.length < 3) {
+      elecScreenTimes.push(now);
+      elecScreenAge = 0;
+    }
+    return b;
+  }
+
+  function elecOnHit() {
+    if (!elecEnabled() || titleActive) return;
+    const shortP = elecFrequent ? 1 : 0.225;
+    const boltP = elecFrequent ? 1 : 0.08;
+    if (elecTime >= elecShortNext && elecRnd() < shortP) {
+      if (startShortCircuit()) elecShortNext = elecTime + (elecFrequent ? 0.18 : 0.28);
+    }
+    if (elecTime >= elecBoltNext && elecRnd() < boltP) {
+      if (startNaturalLightning()) elecBoltNext = elecTime + (elecFrequent ? 0.65 : 2);
+    }
+  }
+  function elecAliveSource(a) {
+    // buildLevel resets effects; non-structure detachments clear alive/falling.
+    return !!(a && elecAttached(a.br));
+  }
+  function elecAdvance(dt) {
+    elecTime += dt;
+    elecScreenAge += dt;
+    for (let i = elecShorts.length - 1; i >= 0; i--) {
+      const e = elecShorts[i];
+      if (!elecAliveSource(e.a)) {
+        elecSparks = elecSparks.filter(p => p.id !== e.id);
+        elecShorts.splice(i, 1);
+        continue;
+      }
+      e.age += dt;
+      e.pulse = Math.max(0, e.pulse * Math.exp(-dt * 27) - 0);
+      elecPos(e.a);
+      if (e.age <= e.dur) elecEmit(e);
+      if (e.age >= e.dur && e.pulse < 0.03) {
+        // Particles already emitted finish their short lifetime.
+        elecShorts.splice(i, 1);
+      }
+    }
+    const gy = (groundY || H) - 1;
+    let n = 0;
+    for (let i = 0; i < elecSparks.length; i++) {
+      const p = elecSparks[i];
+      p.age += dt;
+      if (p.age >= p.life || !elecAttached(p.source)) continue;
+      p.vy += 620 * dt;
+      const drag = Math.exp(-1.3 * dt);
+      p.vx *= drag; p.vy *= drag;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.y >= gy && p.vy > 0) {
+        p.y = gy;
+        p.vy = -p.vy * 0.32;
+        p.vx *= 0.65;
+        p.bounces++;
+      }
+      elecSparks[n++] = p;
+    }
+    elecSparks.length = n;
+    for (let i = elecBolts.length - 1; i >= 0; i--) {
+      const b = elecBolts[i];
+      b.age += dt;
+      if (!elecAliveSource(b.a) || b.age >= b.dur + 0.24) { elecBolts.splice(i, 1); continue; }
+      elecPos(b.a);
+    }
+  }
+  function elecTick() {
+    const now = performance.now();
+    const dt = elecPrev ? Math.min(0.05, Math.max(0, (now - elecPrev) / 1000)) : 0;
+    elecPrev = now;
+    if (!elecEnabled()) return;
+    if (!paused && dt > 0) elecAdvance(dt);
+  }
+  function elecBoltState(b) {
+    let s = 0;
+    for (let i = 1; i < b.times.length; i++) if (b.age >= b.times[i]) s = i;
+    let core = 0, glow = 0;
+    if (b.age < b.dur) {
+      const t = b.age - b.times[s];
+      core = Math.exp(-t / 0.032);
+      if (s > 0) core *= s === b.times.length - 1 ? 0.72 : 0.88;
+      glow = Math.max(core, 0.18);
+    }
+    const after = b.age < b.dur ? 1 : Math.max(0, 1 - (b.age - b.dur) / 0.24);
+    return { paths: b.variants[s], core, glow, after: after * after };
+  }
+  function elecBoltTransform(b) {
+    const p = elecPos(b.a);
+    let ex = b.dx, ey = b.dy;
+    if (b.target && elecAliveSource(b.target)) {
+      const t = elecPos(b.target);
+      ex = t.x - p.x; ey = t.y - p.y;
+    }
+    // Rotate/scale slightly only when the receiving brick moves.
+    const d = b.dx * b.dx + b.dy * b.dy || 1;
+    const c = (ex * b.dx + ey * b.dy) / d;
+    const s = (ey * b.dx - ex * b.dy) / d;
+    return { x: p.x, y: p.y, c, s };
+  }
+
+  function elecNightLights(dc) {
+    for (const e of elecShorts) {
+      if (!elecAliveSource(e.a) || !elecVisible(e.a.br) || e.pulse < 0.02) continue;
+      const p = elecPos(e.a);
+      nightPunch(dc, p.x, p.y, 48 + 42 * e.pulse, Math.min(1, 0.15 + 0.85 * e.pulse));
+    }
+    for (const b of elecBolts) {
+      const st = elecBoltState(b);
+      const tr = elecBoltTransform(b);
+      const main = st.paths[0].pts;
+      const intensity = Math.max(st.core, st.after * 0.16);
+      const type = 5;
+      for (let i = 0; i < type; i++) {
+        const p = main[Math.round(i / (type - 1) * (main.length - 1))];
+        const x = tr.x + p.x * tr.c - p.y * tr.s;
+        const y = tr.y + p.x * tr.s + p.y * tr.c;
+        nightPunch(dc, x, y, 52 + 48 * st.core, Math.min(1, intensity * 0.98));
+      }
+    }
+  }
+
+  function drawElectricalEffects() {
+    if (!elecEnabled()) return;
+    if (!elecShorts.length && !elecSparks.length && !elecBolts.length && elecScreenAge > 0.2) return;
+    elecEnsureSprites();
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const day = !nightActive();
+
+    if (elecScreenAge < 0.18) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.085 * Math.pow(1 - elecScreenAge / 0.18, 2);
+      ctx.fillStyle = '#8fb8ff';
+      ctx.fillRect(-24, -24, W + 48, H + 48);
+      ctx.globalAlpha = 1;
+    }
+
+    for (const b of elecBolts) {
+      const st = elecBoltState(b);
+      const tr = elecBoltTransform(b);
+      ctx.save();
+      ctx.transform(tr.c, tr.s, -tr.s, tr.c, tr.x, tr.y);
+      for (let pi = 0; pi < st.paths.length; pi++) {
+        const path = st.paths[pi], pts = path.pts;
+        const chunks = pi === 0 ? 1 : 4;
+        for (let c = 0; c < chunks; c++) {
+          const i0 = Math.floor(c * (pts.length - 1) / chunks);
+          const i1 = Math.floor((c + 1) * (pts.length - 1) / chunks);
+          const fade = pi === 0 ? 1 : Math.pow(1 - c / chunks, 0.85);
+          const w = path.w * (pi === 0 ? 1 : (1 - 0.55 * c / chunks));
+          ctx.beginPath();
+          ctx.moveTo(pts[i0].x, pts[i0].y);
+          for (let j = i0 + 1; j <= i1; j++) ctx.lineTo(pts[j].x, pts[j].y);
+          if (day) {
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = Math.min(1, 0.55 * fade * Math.max(st.core, st.after * 0.35));
+            ctx.strokeStyle = '#244c9e';
+            ctx.lineWidth = Math.max(0.6, 4.2 * w);
+            ctx.stroke();
+          }
+          ctx.globalCompositeOperation = 'lighter';
+          const halo = fade * Math.max(st.core, st.after * 0.32);
+          ctx.strokeStyle = '#3978ff';
+          ctx.globalAlpha = 0.12 * halo;
+          ctx.lineWidth = Math.max(0.7, 13 * w);
+          ctx.stroke();
+          ctx.strokeStyle = '#6ea8ff';
+          ctx.globalAlpha = 0.32 * halo;
+          ctx.lineWidth = Math.max(0.5, 5.5 * w);
+          ctx.stroke();
+          ctx.strokeStyle = '#b9d8ff';
+          ctx.globalAlpha = Math.min(1, fade * (0.3 * st.after * 0.5 + 0.15 * st.core));
+          ctx.lineWidth = Math.max(0.4, 2.1 * w);
+          ctx.stroke();
+          if (st.core > 0.015) {
+            ctx.strokeStyle = '#f5f9ff';
+            ctx.globalAlpha = Math.min(1, st.core * 1.5 * fade);
+            ctx.lineWidth = Math.max(0.45, 1.65 * w);
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.restore();
+      ctx.globalCompositeOperation = 'lighter';
+      elecGlow('blue', tr.x, tr.y, 27, 0.75 * st.core);
+      const main = st.paths[0].pts;
+      for (let k = 1; k <= 3; k++) {
+        const p = main[Math.floor(k * (main.length - 1) / 3)];
+        const x = tr.x + p.x * tr.c - p.y * tr.s;
+        const y = tr.y + p.x * tr.s + p.y * tr.c;
+        elecGlow('blue', x, y, 65, 0.3 * st.core + 0.07 * st.after);
+      }
+    }
+
+    // Batch spark streaks by age/colour.
+    ctx.globalCompositeOperation = 'lighter';
+    for (const e of elecShorts) {
+      if (!elecAliveSource(e.a) || !elecVisible(e.a.br)) continue;
+      const p = elecPos(e.a);
+      elecGlow('yellow', p.x, p.y, 72, 0.48 * e.pulse);
+      elecGlow('white', p.x, p.y, 13, e.pulse);
+    }
+    const colors = ['#fffdf0', '#ffe638', '#ffb51e', '#ff7418'];
+    for (let bucket = 0; bucket < 4; bucket++) {
+      ctx.beginPath();
+      for (const p of elecSparks) {
+        const u = p.age / p.life;
+        const bi = u < 0.16 ? 0 : u < 0.45 ? 1 : u < 0.72 ? 2 : 3;
+        if (bi !== bucket) continue;
+        ctx.moveTo(p.x - p.vx * 0.026, p.y - p.vy * 0.026);
+        ctx.lineTo(p.x, p.y);
+      }
+      if (day) {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = bucket === 3 ? 0.5 : 0.75;
+        ctx.strokeStyle = bucket < 2 ? '#b85b00' : '#a94100';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      }
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = [0.18, 0.16, 0.12, 0.07][bucket];
+      ctx.strokeStyle = '#ffd21f';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.globalAlpha = [1, 0.98, 0.88, 0.58][bucket];
+      ctx.strokeStyle = colors[bucket];
+      ctx.lineWidth = bucket === 0 ? 1.65 : 1.2;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function prepareBrightNightBall() {
+    elecEnsureSprites();
+    if (elecSprites.ball || !nightBallImg || !nightBallImg.complete || !nightBallImg.naturalWidth) return;
+    const src = nightBallImg;
+    const c = document.createElement('canvas');
+    c.width = src.naturalWidth; c.height = src.naturalHeight;
+    const g = c.getContext('2d');
+    const em = document.createElement('canvas');
+    em.width = c.width; em.height = c.height;
+    const eg = em.getContext('2d');
+    try {
+      g.drawImage(src, 0, 0);
+      const im = g.getImageData(0, 0, c.width, c.height);
+      const out = eg.createImageData(c.width, c.height);
+      const d = im.data, o = out.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], gr = d[i + 1], b = d[i + 2], a = d[i + 3];
+        if (!a) continue;
+        const warm = Math.max(0, Math.min(1, (r - b - 65) / 100)) * Math.max(0, Math.min(1, (r - 115) / 100));
+        d[i] = Math.min(255, r * 1.28 + 12);
+        d[i + 1] = Math.min(255, gr * 1.25 + 10);
+        d[i + 2] = Math.min(255, b * 1.18 + 8);
+        o[i] = 255;
+        o[i + 1] = Math.min(255, 90 + gr * 0.8);
+        o[i + 2] = Math.min(255, 25 + b * 0.45);
+        o[i + 3] = a * warm;
+      }
+      g.putImageData(im, 0, 0);
+      eg.putImageData(out, 0, 0);
+      const glow = document.createElement('canvas');
+      // Extra padding allows a soft bloom outside the ball.
+      glow.width = Math.round(c.width * 2); glow.height = Math.round(c.height * 2);
+      const bg = glow.getContext('2d');
+      bg.drawImage(em, c.width / 2, c.height / 2);
+      const small = document.createElement('canvas');
+      small.width = 40; small.height = 40;
+      const sg = small.getContext('2d');
+      sg.imageSmoothingEnabled = true;
+      sg.drawImage(glow, 0, 0, 40, 40);
+      bg.clearRect(0, 0, glow.width, glow.height);
+      bg.imageSmoothingEnabled = true;
+      bg.globalCompositeOperation = 'lighter';
+      bg.globalAlpha = 0.95;
+      bg.drawImage(small, 0, 0, glow.width, glow.height);
+      bg.globalAlpha = 1;
+      bg.drawImage(em, c.width / 2, c.height / 2);
+      g.globalCompositeOperation = 'source-atop';
+      g.globalAlpha = 0.85;
+      g.drawImage(em, 0, 0);
+      // Locate the brightest orange eye once, using a weighted neighborhood.
+      let best = -1, cx = c.width * .7, cy = c.height * .52;
+      for (let y = 8; y < c.height - 8; y += 4) {
+        for (let x = 8; x < c.width - 8; x += 4) {
+          const i = (y * c.width + x) * 4;
+          const score = o[i + 3] * (o[i + 1] / 255);
+          if (score > best) { best = score; cx = x; cy = y; }
+        }
+      }
+      let sx = 0, sy = 0, sw = 0;
+      for (let y = Math.max(0, cy-24); y < Math.min(c.height, cy+25); y++) {
+        for (let x = Math.max(0, cx-24); x < Math.min(c.width, cx+25); x++) {
+          const i=(y*c.width+x)*4;
+          const w=o[i+3]*Math.pow(o[i+1]/255,3);
+          sx+=x*w; sy+=y*w; sw+=w;
+        }
+      }
+      if(sw){cx=sx/sw;cy=sy/sw;}
+      elecSprites.ballEye={x:cx/c.width,y:cy/c.height};
+      bg.globalCompositeOperation='lighter';
+      const er=c.width*.20, gx=c.width/2+cx, gy=c.height/2+cy;
+      const eye=bg.createRadialGradient(gx,gy,0,gx,gy,er);
+      eye.addColorStop(0,'rgba(255,255,240,1)');
+      eye.addColorStop(.18,'rgba(255,235,150,.95)');
+      eye.addColorStop(.42,'rgba(255,160,45,.65)');
+      eye.addColorStop(1,'rgba(255,100,20,0)');
+      bg.fillStyle=eye;bg.fillRect(gx-er,gy-er,er*2,er*2);
+      elecSprites.ball = c;
+      elecSprites.ballEmission = glow;
+    } catch (_) {
+      elecSprites.ball = src;
+    }
+  }
+
+  function playerBombBlink() {
+    if (!playerBomb || !playerBomb.alive) return 0;
+    if (!playerBomb.timed) return 1;
+    const f = playerBomb.fuse || 0;
+    return ((1.5 * f + 1.6 * f * f) % 1) < 0.55 ? 1 : 0;
+  }
+  function playerBombRingState() {
+    if (!paddle || paddleDeathAnim || titleActive) return 0;
+    const now = performance.now();
+    const pulse = bombPulseStart >= 0 ? (now - bombPulseStart) / 850 : -1;
+    if (bombHold && canLaunchPlayerBomb()) return Math.max(0.25, Math.min(1, (now - bombHold.start) / 1000));
+    return pulse >= 0 && pulse < 1 ? 1 - pulse : 0;
+  }
+  function nightPlayerBombLights(dc) {
+    if (playerBomb && playerBomb.alive) {
+      const on = playerBombBlink();
+      nightPunch(dc, playerBomb.x, playerBomb.y, on ? 82 : 48, on ? 1 : 0.78);
+    }
+    const ring = playerBombRingState();
+    if (ring > 0) {
+      const cx = paddle.x + paddle.w / 2, cy = paddle.y + paddle.h / 2;
+      nightPunch(dc, cx, cy, Math.max(100, paddle.w * 1.05), ring);
+    }
+  }
+  function nightPlayerBombOverlay() {
+    elecEnsureSprites();
+    const on = playerBombBlink();
+    if (playerBomb && playerBomb.alive) drawPlayerBomb();
+    if (playerBombRingState() > 0) drawBombFeedback();
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    if (playerBomb && playerBomb.alive) {
+      elecGlow(on ? 'red' : 'warm', playerBomb.x, playerBomb.y, on ? 64 : 32, on ? 0.55 : 0.2);
+    }
+    const ring = playerBombRingState();
+    if (ring > 0) elecGlow('cyan', paddle.x + paddle.w / 2, paddle.y + paddle.h / 2, Math.max(90, paddle.w * 0.9), 0.48 * ring);
+    for (const e of bombExplosions) {
+      if (!e) continue;
+      const u = Math.max(0, 1 - e.t / (e.dur || 1));
+      elecGlow(e.t < 0.14 ? 'blue' : 'warm', e.x, e.y, Math.min(230, Math.max(80, e.r * 1.5)), 0.32 * u * u);
+    }
+    ctx.restore();
+  }
+
   function level() { return LEVELS[levelIndex]; }
   function levelBallSpeedMult() {
     let m = level().ballSpeed || 1;
@@ -10126,6 +10757,8 @@
   };
 
   function buildLevel() {
+    elecReset();
+    nightFlashes = [];
     nightVisorOff = false;
     nightVisorKeys = null;
     resizeCanvas();
@@ -11843,6 +12476,7 @@
     ballLastAng = ang;
     ballStallT = 0;
     if (level().warden) { try { wardenClusterAfterHit(br); } catch (e) { console.warn(e); } }
+    elecOnHit();
   }
 
   function explodeAtOnCurrent(x, y, R, pts, r2) {
@@ -14788,6 +15422,7 @@
     // Un pelín más arriba para que los pies “pisen” el pavimento
     const dy = groundY - groundFrac * dh + brickPx * 0.5;
     ctx.drawImage(bgImg, dx, dy, dw, dh);
+    if (nightActive()) nightBgRect = { dx, dy, dw, dh };
     // L6 head-turn: ruined corridor wipes in from the right (looking right)
     if (l6CamFX && l6CamFX.nextImg && !l6CamFX.swapped) {
       const u = Math.min(1, l6CamFX.t / l6CamFX.dur);
@@ -14897,7 +15532,7 @@
 
 
   function nightActive() {
-    return nightMode && level().id === 1 && !!level().hdBricks;
+    return nightMode && !!level().nightBg && !!level().hdBricks;
   }
 
   function nightEnsureSprites() {
@@ -14977,30 +15612,66 @@
 
   function nightPunch(dc, x, y, radius, strength) {
     if (!nightLight || radius <= 1) return;
-    const sc = dc.canvas.width / W;
+    const sc = dc.canvas.nightScale;
     dc.globalAlpha = strength;
     dc.drawImage(nightLight, (x - radius) * sc, (y - radius) * sc, radius * 2 * sc, radius * 2 * sc);
   }
 
+  let nightBgRect = null;
+  let nightBgMask = null, nightBgMaskSrc = null;
+  function nightRevealBackgroundLights(dc) {
+    if (!nightBgRect || !bgImg || !bgImg.naturalWidth) return;
+    if (!bgImg.src.endsWith(level().nightBg.split('?')[0]) && !bgImg.src.includes(level().nightBg)) return;
+    if (nightBgMaskSrc !== bgImg) {
+      nightBgMaskSrc = bgImg;
+      nightBgMask = null;
+      try {
+        const c = document.createElement('canvas');
+        c.width = 192; c.height = Math.round(192 * bgImg.naturalHeight / bgImg.naturalWidth);
+        const g = c.getContext('2d');
+        g.drawImage(bgImg, 0, 0, c.width, c.height);
+        const im = g.getImageData(0, 0, c.width, c.height);
+        const d = im.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const l = (d[i] + d[i+1] + d[i+2]) / 3;
+          // Moon and distant lamps remain dimly visible; everything else stays dark.
+          const a = Math.max(0, Math.min(1, (l - 65) / 100));
+          d[i] = d[i+1] = d[i+2] = 255;
+          d[i+3] = Math.round(a * 190);
+        }
+        g.putImageData(im, 0, 0);
+        nightBgMask = c;
+      } catch (_) {}
+    }
+    if (nightBgMask) {
+      const sc = dc.canvas.nightScale;
+      dc.globalAlpha = 1;
+      dc.drawImage(nightBgMask, nightBgRect.dx * sc, nightBgRect.dy * sc, nightBgRect.dw * sc, nightBgRect.dh * sc);
+    }
+  }
   function drawNight() {
     if (!nightActive()) return;
     nightEnsureSprites();
     const scale = 0.28;
     const dw = Math.max(2, Math.round(W * scale));
     const dh = Math.max(2, Math.round(H * scale));
-    if (!nightDark || nightDark.width !== dw || nightDark.height !== dh) {
+    // Keep lights aligned while covering the edges during camera shake.
+    const pad = 8;
+    if (!nightDark || nightDark.width !== dw + pad * 2 || nightDark.height !== dh + pad * 2) {
       nightDark = document.createElement('canvas');
-      nightDark.width = dw;
-      nightDark.height = dh;
+      nightDark.width = dw + pad * 2;
+      nightDark.height = dh + pad * 2;
     }
+    nightDark.nightScale = dw / W;
     const dc = nightDark.getContext('2d');
-    dc.setTransform(1, 0, 0, 1, 0, 0);
+    dc.setTransform(1, 0, 0, 1, pad, pad);
     dc.globalCompositeOperation = 'source-over';
     dc.globalAlpha = 1;
-    dc.clearRect(0, 0, dw, dh);
+    dc.clearRect(-pad, -pad, dw + pad * 2, dh + pad * 2);
     dc.fillStyle = 'rgba(3, 6, 16, ' + NIGHT_DARK + ')';
-    dc.fillRect(0, 0, dw, dh);
+    dc.fillRect(-pad, -pad, dw + pad * 2, dh + pad * 2);
     dc.globalCompositeOperation = 'destination-out';
+    nightRevealBackgroundLights(dc);
 
     if (nightVisorOn()) {
       const v = nightVisorPos();
@@ -15008,7 +15679,7 @@
     }
     const flick = 0.94 + 0.06 * Math.sin(performance.now() * 0.011);
     if (ball && nightBallLight) {
-      const sc = dc.canvas.width / W;
+      const sc = dc.canvas.nightScale;
       const rad = 130;
       dc.globalAlpha = flick;
       dc.drawImage(nightBallLight, (ball.x - rad) * sc, (ball.y - rad) * sc, rad * 2 * sc, rad * 2 * sc);
@@ -15047,12 +15718,13 @@
     if (typeof bombExplosions !== 'undefined' && bombExplosions) {
       for (const e of bombExplosions) {
         if (!e) continue;
-        nightPunch(dc, e.x, e.y, Math.max(90, (e.r || 40) * 2.2), 1);
+        const eu = e.t / (e.dur || 1);
+      const light = eu < 0.45 ? 1 : Math.max(0, 1 - (eu - 0.45) / 0.55);
+      nightPunch(dc, e.x, e.y, Math.max(90, (e.r || 40) * 2.2), light);
       }
     }
-    if (typeof playerBomb !== 'undefined' && playerBomb && playerBomb.alive) {
-      nightPunch(dc, playerBomb.x, playerBomb.y, 36, 0.8);
-    }
+    elecNightLights(dc);
+    nightPlayerBombLights(dc);
     if (typeof laserBolts !== 'undefined' && laserBolts) {
       for (const b of laserBolts) nightPunch(dc, b.x, b.y, 58, 1);
     }
@@ -15076,25 +15748,28 @@
     dc.globalAlpha = 1;
     dc.globalCompositeOperation = 'source-over';
     ctx.save();
-    ctx.drawImage(nightDark, -24, -24, W + 48, H + 48);
+    ctx.drawImage(nightDark, -pad * W / dw, -pad * H / dh, (dw + pad * 2) * W / dw, (dh + pad * 2) * H / dh);
     ctx.restore();
 
     // Keep the light sources themselves readable on top of the darkness.
     if (ball && nightBallImg && nightBallImg.complete && nightBallImg.naturalWidth) {
+      prepareBrightNightBall();
       const s = ball.r * 2.35;
-      ctx.drawImage(nightBallImg, ball.x - s / 2, ball.y - s / 2, s, s);
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      const wg = ctx.createRadialGradient(ball.x, ball.y, ball.r * 0.4, ball.x, ball.y, 110);
-      wg.addColorStop(0, 'rgba(255,170,70,0.28)');
-      wg.addColorStop(0.35, 'rgba(255,120,40,0.12)');
-      wg.addColorStop(1, 'rgba(255,90,20,0)');
-      ctx.fillStyle = wg;
-      ctx.beginPath();
-      ctx.arc(ball.x, ball.y, 110, 0, Math.PI * 2);
-      ctx.fill();
+      elecGlow('orange', ball.x, ball.y, 120, 0.30 * flick);
+      elecGlow('warm', ball.x, ball.y, 55, 0.85 * flick);
       ctx.restore();
+      ctx.drawImage(elecSprites.ball || nightBallImg, ball.x - s / 2, ball.y - s / 2, s, s);
+      if (elecSprites.ballEmission) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.min(1, 1.06 * flick);
+        ctx.drawImage(elecSprites.ballEmission, ball.x - s, ball.y - s, s * 2, s * 2);
+        ctx.restore();
+      }
     }
+    nightPlayerBombOverlay();
     if (nightFlashes.length) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -15240,7 +15915,9 @@
         ctx.restore();
       }
     }
+    elecTick();
     if (nightActive()) drawNight();
+    drawElectricalEffects();
     ctx.restore();
     // Fundido a negro (pantalla completa, sin shake)
     if (level().queenBoss && l8Fade) drawL8FadeBlack();
@@ -15532,8 +16209,15 @@
         if (loads.length) Promise.all(loads).then(() => resolve());
         else resolve();
       };
-      img.onerror = reject;
-      img.src = level().bg || 'bg.jpg';
+      const daySrc = level().bg || 'bg.jpg';
+      const useNight = nightActive();
+      img.onerror = (err) => {
+        if (useNight && !img.datasetNightFallback) {
+          img.datasetNightFallback = true;
+          img.src = daySrc;
+        } else reject(err);
+      };
+      img.src = useNight ? level().nightBg : daySrc;
     });
   }
 
@@ -16659,6 +17343,7 @@
     spawnDust(x, y, 'rgb(140,230,255)', 10, {
       spread: 1.1, up: 1.6, long: false, big: false, hemisphere: true,
     });
+    if (n > 0) elecOnHit();
   }
 
   function spawnLaserBolt(sideIdx) {
