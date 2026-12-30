@@ -230,7 +230,7 @@
       irregularBricks: true, mechScale: 1.24, paddleScale: 0.86, groundFrac: 0.88, dodge: true, ballSpeed: 1.05, brickDamageMult: 1.25,
     },
     // Levels ≥8: harder scale (~−2% paddle, +2% ball vs L7 cascade). L8 = Queen, L9 = Warden (último nivel).
-    { id: 8, nightBg: 'bg-level8-night.webp?v=149', nightBgTorso: 'bg-level8-torso-night.webp?v=149', nightEnabled: true, electrical: true, nightBgReveal: .38,
+    { id: 8, nightBg: 'bg-level8-night.webp?v=149', nightBgTorso: 'bg-level8-torso-night.webp?v=149', nightEnabled: true, electrical: true, nightBgReveal: .38, nightDark: .95, nightDarkBgReveal: .20, nightDarkRobotReveal: .25,
       nightSceneryLight: { bounds: [0, 0, 1, 1], glows: [[.76,.22,.12,'150,185,255',.22],[.82,.73,.12,'255,170,85',.12]],
         byBg: { 'bg-level8-torso-night.webp': [[.75,.24,.12,'150,185,255',.22],[.82,.73,.12,'255,170,85',.12]] } },
       name: 'Nivel 8', mech: 'mech-level8-hand-l.png', queen: 'mech-level8-queen.png', queenUnder: 'mech-level8-queen-under.png', handL: 'mech-level8-hand-l.png', handR: 'mech-level8-hand-r.png', bg: 'bg-level8.jpg', queenBoss: true, irregularBricks: true, mechScale: 0.58, paddleScale: 0.8259, groundFrac: 0.82, dodge: true, ballSpeed: 1.0924, brickDamageMult: 1.3 },
@@ -12360,6 +12360,15 @@
       ctx.drawImage(q.under, q.dx, q.dy, q.dw, q.dh);
       ctx.restore();
     }
+    if (nightActive()) {
+      const reveal = NIGHT_DARK_OVERRIDE === null ? level().nightDarkRobotReveal : level().nightBgReveal;
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = 'rgba(3, 6, 16, ' + nightDarkness() * (1 - reveal) + ')';
+      ctx.fillRect(-W, -H, W * 3, H * 3);
+      ctx.restore();
+    }
     for (const p of particles) {
       const a = Math.max(0, Math.min(1, p.life / (p.maxLife || 0.6)));
       ctx.globalAlpha = a;
@@ -18411,7 +18420,8 @@
     dc.globalCompositeOperation = 'destination-out';
     dc.globalAlpha = 1;
     dc.drawImage(nightProtectReveal, 0, 0);
-    dc.globalAlpha = Math.max(.24, level().nightBgReveal || 0);
+    dc.globalAlpha = NIGHT_DARK_OVERRIDE === null && level().nightDarkRobotReveal != null
+      ? level().nightDarkRobotReveal : Math.max(.24, level().nightBgReveal || 0);
     dc.drawImage(nightProtectMask, 0, 0);
     dc.restore();
     dc.globalCompositeOperation = 'destination-out';
@@ -18585,6 +18595,18 @@
     if (level().warden && level().wardenHD) wdNightLampOverlay();
   }
 
+  function drawL8SkeletonNight() {
+    const savedBall = ball, savedPaddle = paddle;
+    try {
+      ball = null;
+      paddle = null;
+      drawNight();
+    } finally {
+      ball = savedBall;
+      paddle = savedPaddle;
+    }
+  }
+
   function draw() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
@@ -18648,7 +18670,11 @@
       }
     }
     if (l8Finale) { drawL8Finale(); return; }
-    if (l8Skel) { drawL8SkeletonScene(); return; }
+    if (l8Skel) {
+      drawL8SkeletonScene();
+      if (nightActive()) drawL8SkeletonNight();
+      return;
+    }
     if (level().queenBoss) drawL8Queen();
     if (!level().queenBoss && !level().warden) drawGround();
     if (level().warden) {
