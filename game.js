@@ -322,7 +322,7 @@
     { id: 'shield', name: 'Escudo', desc: 'Bloquea el próximo daño', icon: '🛡️', price: 2100 },
     { id: 'bomb', name: 'Bomba', desc: 'Arma y dispara desde el botón arriba', icon: '💣', price: 2090 },
     { id: 'paddle', name: 'Paleta grande', desc: 'Paleta +35% por 20s', icon: '📏', price: 2110 },
-    { id: 'paddlexr12', name: 'Paleta XR-12', desc: 'Skin 3D · estela turquesa', icon: '🔷', price: 5490, minLevel: 1, paddleSkin: true },
+    { id: 'paddlexr12', name: 'Paleta XR-12', desc: 'Skin 3D · estela turquesa', icon: '🔷', img: 'shop-paddlexr12.png', price: 5490, minLevel: 1, paddleSkin: true },
     { id: 'ballskin', name: 'Bola grabada', desc: 'Skin de bola · dureza +10%', icon: '🪩', price: 27799, minLevel: 3, img: 'ball-skin.png', ballPower: 1.1 },
     { id: 'ballsilbadora', name: 'La silbadora', desc: 'Skin · dureza +20% · rastro de aire', icon: '💨', price: 36699, minLevel: 5, img: 'ball-silbadora.png', ballPower: 1.2 },
   ];
@@ -14744,7 +14744,7 @@
         else if (broke) why = 'Sin fondos';
       }
       const iconHtml = it.img
-        ? `<div class="icon"><img src="${it.img}" alt="" style="width:36px;height:36px;object-fit:contain;border-radius:50%"></div>`
+        ? `<div class="icon"><img src="${it.img}" alt="" style="width:36px;height:36px;object-fit:contain;border-radius:${it.paddleSkin ? '0' : '50%'}"></div>`
         : `<div class="icon">${it.icon}</div>`;
       const priceLabel = canEquipSkin
         ? 'En colección'
@@ -14770,7 +14770,7 @@
         activePaddleSkin = id;
         markSkinOwned(id);
         hint.classList.add('show');
-        hint.innerHTML = '<strong>' + (it.icon || '🔷') + ' ' + it.name + '</strong><span>Skin de paleta equipada</span>';
+        hint.innerHTML = '<strong>' + (it.img ? '<img src="' + it.img + '" alt="" style="width:28px;height:28px;object-fit:contain;vertical-align:middle">' : it.icon) + ' ' + it.name + '</strong><span>Skin de paleta equipada</span>';
         clearTimeout(window.__hintHide);
         window.__hintHide = setTimeout(() => { if (!gameOver) hint.classList.remove('show'); }, 1800);
         renderShop();
@@ -14792,7 +14792,7 @@
       const it = SHOP.find((s) => s.id === id);
       if (!it) return '';
       const iconHtml = it.img
-        ? `<div class="icon"><img src="${it.img}" alt="" style="width:36px;height:36px;object-fit:contain;border-radius:50%"></div>`
+        ? `<div class="icon"><img src="${it.img}" alt="" style="width:36px;height:36px;object-fit:contain;border-radius:${it.paddleSkin ? '0' : '50%'}"></div>`
         : `<div class="icon">${it.icon}</div>`;
       return `<div class="pack-item">
         ${iconHtml}
@@ -14881,7 +14881,7 @@
       activePaddleSkin = id;
       markSkinOwned(id);
       hint.classList.add('show');
-      hint.innerHTML = '<strong>' + (it.icon || '🔷') + ' ' + it.name + '</strong><span>Skin de paleta activa · estela turquesa</span>';
+      hint.innerHTML = '<strong>' + (it.img ? '<img src="' + it.img + '" alt="" style="width:28px;height:28px;object-fit:contain;vertical-align:middle">' : it.icon) + ' ' + it.name + '</strong><span>Skin de paleta activa · estela turquesa</span>';
     }
     updateHud();
     renderPack();
