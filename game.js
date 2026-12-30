@@ -72,11 +72,27 @@
       paddleScale: 0.98, groundFrac: 0.80, dodge: false, irregularBricks: true,
     },
     {
-      id: 3, name: 'Nivel 3', mech: 'mech-level3.png', bg: 'bg-level2.jpg',
+      id: 3, name: 'Nivel 3', mech: 'mech-level3.png', bg: 'bg-level2.jpg', nightBg: 'bg-level2-night.webp?v=140',
+      hdBricks: true, electrical: true,
+      nightBgFrame: { anchor: .82, carBottom: .78, focusX: .34, screenX: .40 },
+      bgFrame: { anchor: .82, carBottom: .78, focusX: .32, screenX: .40 },
+      nightBgReveal: .16,
+      nightSceneryLight: {
+        bounds: [.18, .64, .86, .87],
+        leds: [[242.3 / 720, 896.1 / 1280, -.004], [422.0 / 720, 892.5 / 1280, -.001]],
+        color: '190,220,255'
+      },
+      nightLamps: [
+        { color: '190,220,255', pos: [[82, 178], [76, 187], [57, 180], [78, 164]] },
+        { color: '190,220,255', pos: [[365, 137], [355, 145], [347, 140], [375, 134]] },
+        { color: '255,155,55', pos: [null, null, [220, 225], [320, 178]] },
+        { color: '190,220,255', pos: [[82, 625], [78, 627], [78, 627], [78, 627]] },
+        { color: '190,220,255', pos: [[173, 624], [168, 626], [168, 626], [168, 626]] }
+      ],
       spriteAnim: true,
       animMode: 'crawler',
       animFrames: [
-        { src: 'mech-level3.png?v=110',            offsetX: 0 },
+        { src: 'mech-level3.png?v=110', hdSrc: 'mech-level3-hd.webp?v=142', offsetX: 0 },
         { src: 'mech-level3-roll.png?v=110',       offsetX: 0 },
         { src: 'mech-level3-hatch-open.png?v=110', offsetX: 0 },
         { src: 'mech-level3-hatch-drop.png?v=110', offsetX: 0 },
@@ -10918,6 +10934,7 @@
     nightFlashes = [];
     nightVisorOff = false;
     nightVisorKeys = null;
+    nightMultiReset();
     resizeCanvas();
     clearL6Timers();
     l6Wave = 1;
@@ -14573,7 +14590,7 @@
     const lid = level().id;
     if (!hdImgCache[lid]) {
       const defs = level().animFrames || [];
-      hdImgCache[lid] = await Promise.all(defs.map((d) => loadImg(d.src)));
+      hdImgCache[lid] = await Promise.all(defs.map((d) => loadImg(d.hdSrc || d.src)));
     }
     const imgs = hdImgCache[lid];
     const vw = level().animVirtW || 980, vh = level().animVirtH || 1168;
@@ -14677,6 +14694,26 @@
             }
           }
           owner[p] = bestHere >= 0 ? bestHere : best;
+        }
+      }
+      if (level().animFrames && level().animFrames[f] && level().animFrames[f].hdSrc) {
+        // Attach repaired pixels to the nearest existing brick, keeping gameplay unchanged.
+        const nearest = new Int16Array(N).fill(-1);
+        const queue = new Int32Array(N);
+        let head = 0, tail = 0;
+        for (let k = 0; k < N; k++) if (vm[k]) { nearest[k] = k; queue[tail++] = k; }
+        while (head < tail) {
+          const k = queue[head++], x = k % C, y = (k / C) | 0;
+          const add = (n) => {
+            if (nearest[n] < 0) { nearest[n] = nearest[k]; queue[tail++] = n; }
+          };
+          if (x > 0) add(k - 1);
+          if (x < C - 1) add(k + 1);
+          if (y > 0) add(k - C);
+          if (y < R - 1) add(k + C);
+        }
+        for (let p = 0; p < owner.length; p++) {
+          if (data[p * 4 + 3] && !vm[cellIdx[p]] && (owner[p] < 0 || !vm[owner[p]])) owner[p] = nearest[cellIdx[p]];
         }
       }
       hd.maps.push({ owner, cellIdx, data });
@@ -16168,6 +16205,153 @@
     ctx.restore();
   }
 
+  // Independent, persistent robot lamps for Levels 3 and onward.
+  // Positions are in virtual sprite coordinates; null hides a lamp in that pose.
+  let nightMultiOff = [];
+  let nightMultiState = null;
+  function nightMultiReset() {
+    nightMultiOff = [];
+    nightMultiState = null;
+  }
+  function nightMultiGet() {
+    const defs = level().nightLamps;
+    if (!defs || !bricks || !bricks.length) return null;
+    if (!nightMultiState || nightMultiState.bricks !== bricks || nightMultiState.defs !== defs || nightMultiState.hd !== hd) {
+      const vw = level().animVirtW || 980, vh = level().animVirtH || 1168;
+      const lamps = defs.map((d, index) => {
+        const frames = d.pos.map((p) => {
+          if (!p) return null;
+          const gx = p[0] / vw * cols, gy = p[1] / vh * rows;
+          const ix = Math.floor(gx), iy = Math.floor(gy);
+          const br = bricks.find(b => b.ix === ix && b.iy === iy && (!d.layer || b.layer === d.layer)) || null;
+          return { p, gx, gy, br };
+        });
+        const c = document.createElement('canvas');
+        c.width = c.height = 64;
+        const g = c.getContext('2d');
+        const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+        gr.addColorStop(0, 'rgba(' + d.color + ',.95)');
+        gr.addColorStop(.18, 'rgba(' + d.color + ',.55)');
+        gr.addColorStop(.48, 'rgba(' + d.color + ',.18)');
+        gr.addColorStop(1, 'rgba(' + d.color + ',0)');
+        g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+        return { d, index, frames, glow: c, surfaces: [] };
+      });
+      nightMultiState = { bricks, defs, hd, lamps };
+    }
+    return nightMultiState.lamps;
+  }
+  function nightMultiLamp(l) {
+    if (nightMultiOff[l.index]) return null;
+    for (const fr of l.frames) {
+      if (fr && fr.br && (!fr.br.alive || fr.br.falling || fr.br.settled)) {
+        nightMultiOff[l.index] = true;
+        return null;
+      }
+    }
+    const f = (sa && sa.active) | 0;
+    const fr = l.frames[f];
+    if (!fr) return null;
+    const vw = level().animVirtW || 980, vh = level().animVirtH || 1168;
+    let x, y, angle = 0;
+    if (fr.br) {
+      const b = fr.br;
+      angle = structureUsesRotation() ? structureAngle : 0;
+      const ux = (fr.gx - b.ix - .5) * b.w, uy = (fr.gy - b.iy - .5) * b.h;
+      x = b.x + b.w / 2 + ux * Math.cos(angle) - uy * Math.sin(angle);
+      y = b.y + b.h / 2 + ux * Math.sin(angle) + uy * Math.cos(angle);
+    } else {
+      x = originX + fr.p[0] / vw * cols * cellScreen + structureDX;
+      y = originY + fr.p[1] / vh * rows * cellScreen + structureDY;
+    }
+    const scale = Math.max(.55, Math.min(1.6, Math.sqrt((cols * cellScreen) * (rows * cellScreen)) / 460));
+    return { x, y, f, p: fr.p, angle, scale };
+  }
+  function nightMultiSurface(l, q) {
+    if (!hd || !hd.frames || !hd.frames[q.f]) return null;
+    const vw = level().animVirtW || 980, vh = level().animVirtH || 1168;
+    let m = l.surfaces[q.f];
+    if (!m) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 96;
+      const g = c.getContext('2d');
+      const span = 112;
+      g.drawImage(hd.frames[q.f], q.p[0] - span / 2, q.p[1] - span / 2, span, span, 0, 0, 96, 96);
+      const im = g.getImageData(0, 0, 96, 96), d = im.data;
+      const col = l.d.color.split(',').map(Number);
+      for (let y = 0; y < 96; y++) for (let x = 0; x < 96; x++) {
+        const i = (y * 96 + x) * 4;
+        const fall = Math.max(0, 1 - Math.hypot(x + .5 - 48, y + .5 - 48) / 48);
+        const lum = (d[i] * .3 + d[i + 1] * .5 + d[i + 2] * .2) / 255;
+        d[i + 3] = Math.round(d[i + 3] * fall * fall * (.3 + .7 * lum));
+        d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2];
+      }
+      g.putImageData(im, 0, 0);
+      m = l.surfaces[q.f] = { base: c, canvas: document.createElement('canvas'), neighbors: [], state: '' };
+      m.canvas.width = m.canvas.height = 96;
+      for (const b of bricks) {
+        if (l.d.layer && b.layer !== l.d.layer) continue;
+        const x0 = b.ix / cols * vw, y0 = b.iy / rows * vh;
+        if (x0 + vw / cols >= q.p[0] - 56 && x0 <= q.p[0] + 56 &&
+            y0 + vh / rows >= q.p[1] - 56 && y0 <= q.p[1] + 56) m.neighbors.push(b);
+      }
+    }
+    let state = '';
+    for (const b of m.neighbors) state += b.alive && !b.falling && !b.settled ? '1' : '0';
+    if (state !== m.state) {
+      const g = m.canvas.getContext('2d');
+      g.globalCompositeOperation = 'source-over';
+      g.clearRect(0, 0, 96, 96);
+      g.drawImage(m.base, 0, 0);
+      g.globalCompositeOperation = 'destination-out';
+      g.fillStyle = '#000';
+      const k = 96 / 112;
+      for (let i = 0; i < m.neighbors.length; i++) {
+        if (state[i] === '1') continue;
+        const b = m.neighbors[i];
+        g.fillRect((b.ix / cols * vw - q.p[0] + 56) * k, (b.iy / rows * vh - q.p[1] + 56) * k, vw / cols * k, vh / rows * k);
+      }
+      g.globalCompositeOperation = 'source-over';
+      m.state = state;
+    }
+    return m.canvas;
+  }
+  function nightMultiLights(dc) {
+    const lamps = nightMultiGet();
+    if (!lamps) return;
+    const pulse = nightSoftLampPulse();
+    for (const l of lamps) {
+      const q = nightMultiLamp(l);
+      if (q) nightPunch(dc, q.x, q.y, 30 * q.scale, .58 * pulse);
+    }
+  }
+  function nightMultiOverlay() {
+    const lamps = nightMultiGet();
+    if (!lamps) return;
+    const pulse = nightSoftLampPulse();
+    const vw = level().animVirtW || 980;
+    const half = 56 / vw * cols * cellScreen;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const l of lamps) {
+      const q = nightMultiLamp(l);
+      if (!q) continue;
+      const surface = nightMultiSurface(l, q);
+      if (surface) {
+        ctx.save();
+        ctx.translate(q.x, q.y);
+        if (q.angle) ctx.rotate(q.angle);
+        ctx.globalAlpha = .75 * pulse;
+        ctx.drawImage(surface, -half, -half, half * 2, half * 2);
+        ctx.restore();
+      }
+      const r = 12 * q.scale;
+      ctx.globalAlpha = .75 * pulse;
+      ctx.drawImage(l.glow, q.x - r, q.y - r, r * 2, r * 2);
+    }
+    ctx.restore();
+  }
+
   function drawNight() {
     if (!nightActive()) return;
     nightEnsureSprites();
@@ -16191,6 +16375,7 @@
     dc.fillRect(-pad, -pad, dw + pad * 2, dh + pad * 2);
     dc.globalCompositeOperation = 'destination-out';
     nightRevealBackgroundLights(dc);
+    nightMultiLights(dc);
 
     if (nightVisorOn()) {
       if (level().nightEye.softLamp) nightSoftLampLight(dc);
@@ -16327,6 +16512,7 @@
       ctx.fill();
       ctx.restore();
     }
+    nightMultiOverlay();
   }
 
   function draw() {
@@ -18337,6 +18523,7 @@
         crackIntensity,
         l8Boss,
         nightVisorOff: !!nightVisorOff,
+        nightLampsOff: nightMultiOff.slice(),
       };
       localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
       animateSaveButton(true);
@@ -18389,6 +18576,7 @@
       buildLevel();
       // buildLevel resets lives — restore inventory/progress after
       nightVisorOff = !!data.nightVisorOff;
+      nightMultiOff = Array.isArray(data.nightLampsOff) ? data.nightLampsOff.map(Boolean) : [];
       score = Math.max(0, data.score | 0);
       lives = (typeof data.lives === 'number' && data.lives > 0) ? data.lives : START_LIVES;
       backpack = Array.isArray(data.backpack) ? data.backpack.slice(0, PACK_MAX) : [];
