@@ -812,7 +812,71 @@
     if (bombHold && canLaunchPlayerBomb()) return Math.max(0.25, Math.min(1, (now - bombHold.start) / 1000));
     return pulse >= 0 && pulse < 1 ? 1 - pulse : 0;
   }
+  // Red warning lights for enemy bombs and other harmful projectiles.
+  const nightEnemyWarnings = [];
+  function nightCollectEnemyWarnings() {
+    nightEnemyWarnings.length = 0;
+    const cap = 12;
+    function add(b) {
+      if (!b || b.alive === false || !Number.isFinite(b.x) || !Number.isFinite(b.y)) return;
+      if (b.x < -30 || b.x > W + 30 || b.y < -30 || b.y > H + 30) return;
+      if (nightEnemyWarnings.length < cap) { nightEnemyWarnings.push(b); return; }
+      // Prefer projectiles closest to the paddle when the cap is reached.
+      let top = 0;
+      for (let i = 1; i < cap; i++) if (nightEnemyWarnings[i].y < nightEnemyWarnings[top].y) top = i;
+      if (b.y > nightEnemyWarnings[top].y) nightEnemyWarnings[top] = b;
+    }
+    if (bombs) for (let i = 0; i < bombs.length; i++) add(bombs[i]);
+    if (typeof wd !== 'undefined' && wd && wd.droneOrbs) {
+      for (let i = 0; i < wd.droneOrbs.length; i++) add(wd.droneOrbs[i]);
+    }
+    return nightEnemyWarnings;
+  }
+  function nightEnemyPulse(i) {
+    // Slow warning pulse, roughly once every 1.4 seconds.
+    return 0.5 + 0.5 * Math.sin(performance.now() * 0.0045 + i * 0.7);
+  }
+  function nightEnemyLights(dc) {
+    const list = nightCollectEnemyWarnings();
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i], p = nightEnemyPulse(i);
+      nightPunch(dc, b.x, b.y, 58 + 16 * p, 0.45 + 0.15 * p);
+    }
+  }
+  function nightEnemyOverlay() {
+    if (!nightEnemyWarnings.length) return;
+    elecEnsureSprites();
+    if (!elecSprites.warning) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, 'rgba(255,35,25,.95)');
+      gr.addColorStop(.25, 'rgba(255,20,15,.65)');
+      gr.addColorStop(.6, 'rgba(255,10,10,.22)');
+      gr.addColorStop(1, 'rgba(255,0,0,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+      elecSprites.warning = c;
+    }
+    ctx.save();
+    for (let i = 0; i < nightEnemyWarnings.length; i++) {
+      const b = nightEnemyWarnings[i], p = nightEnemyPulse(i);
+      ctx.globalCompositeOperation = 'lighter';
+      elecGlow('warning', b.x, b.y, 58 + 16 * p, 0.40 + 0.18 * p);
+      ctx.globalCompositeOperation = 'source-over';
+      const img = b.reflected === true ? (bombArmedImg || bombImg) : bombImg;
+      if (typeof b.reflected === 'boolean' && img) {
+        const size = (b.r || 8) * 2.6 * depthScaleAtY(b.y, b.x, b.r);
+        ctx.drawImage(img, b.x - size / 2, b.y - size / 2, size, size);
+      }
+      ctx.globalCompositeOperation = 'lighter';
+      elecGlow('warning', b.x, b.y, 17 + 4 * p, 0.72 + 0.25 * p);
+    }
+    ctx.restore();
+  }
+
   function nightPlayerBombLights(dc) {
+    nightEnemyLights(dc);
     if (playerBomb && playerBomb.alive) {
       const on = playerBombBlink();
       nightPunch(dc, playerBomb.x, playerBomb.y, on ? 82 : 48, on ? 1 : 0.78);
@@ -15770,6 +15834,7 @@
       }
     }
     nightPlayerBombOverlay();
+    nightEnemyOverlay();
     if (nightFlashes.length) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
