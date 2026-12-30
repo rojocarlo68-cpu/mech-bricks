@@ -2109,6 +2109,7 @@
     }
     // Torso final (armor): nunca slow-mo pesado
     if (level().queenBoss && l8Phase === 'torso') {
+      if (l8ArmorCheckDone()) return;
       finishL8TorsoWinLight();
       return;
     }
@@ -2520,15 +2521,101 @@
     }, 700);
     return true;
   }
-  /** Armadura: sin umbral nuevo; solo respaldo si ya no queda ningún ladrillo vivo en ningún ángulo. */
-  function l8ArmorCheckDone() {
-    if (!l8TorsoPhaseActive() || l8TorsoStage !== 'armor' || l8SpawnBusy || won || gameOver) return false;
-    if (!structures.length || !bricks.length) return false;
-    const t = l8TorsoAngleTotals();
-    if (!(t.start > 0) || t.live > 0) return false;
+  /** Armadura: ≤20% restante entre los 3 ángulos (el mismo % del HUD) → revienta y pasa al final.
+   *  El vigilante también rescata partidas que ya estaban por debajo del 20%, incluso guardadas. */
+  const L8_ARMOR_AUTO_AT = 0.20;
+  let l8ArmorBurst = null;
+  function l8ArmorBurstActive() {
+    return !!(l8ArmorBurst && l8ArmorBurst.level === levelIndex &&
+      l8ArmorBurst.packs === l8AnglePacks && l8ArmorBurst.structures === structures &&
+      level().queenBoss && l8Phase === 'torso' && l8TorsoStage === 'armor' && !l8Finale && !l8Skel);
+  }
+  function l8FinishArmorBurst() {
+    if (!l8ArmorBurst) return;
+    if (!l8ArmorBurstActive()) { l8ArmorBurst = null; return; }
+    if (won || gameOver || outro === 'done') { l8ArmorBurst = null; return; }
+    if (paused || l8SpawnBusy || Date.now() < l8ArmorBurst.at) return;
+    l8ArmorBurst = null;
     beginL8FinaleCinematic();
+  }
+  function l8ArmorCheckDone() {
+    if (!l8TorsoPhaseActive() || l8TorsoStage !== 'armor' || l8SpawnBusy || won || gameOver || outro === 'done') return false;
+    if (l8ArmorBurst) {
+      if (l8ArmorBurstActive()) { l8FinishArmorBurst(); return true; }
+      l8ArmorBurst = null;
+    }
+    if (!structures.length || !bricks.length) return false;
+    if (l8AnglePacks && l8AnglePacks.restoring) return false;
+    const t = l8TorsoAngleTotals();
+    if (!(t.start > 0)) return false;
+    if (t.live > 0 && l8TorsoSharedPct() > Math.round(L8_ARMOR_AUTO_AT * 100)) return false;
+    l8ArmorBurst = { level: levelIndex, packs: l8AnglePacks, structures, at: Date.now() + 700 };
+    l8BlastRemainingTorsoBricks();
+    hint.classList.add('show');
+    hint.innerHTML = '<strong>¡Armadura destruida!</strong><span>La armadura revienta…</span>';
+    clearTimeout(window.__hintHide);
+    window.__hintHide = null;
+    setTimeout(l8FinishArmorBurst, 700);
     return true;
   }
+  function captureL8ArmorSides() {
+    const P = l8AnglePacks;
+    const data = {};
+    if (P.restoring && P.restoreData) {
+      for (const a of ['left', 'right']) if (P.restoreData[a]) data[a] = P.restoreData[a];
+    }
+    for (const a of ['left', 'right']) {
+      if (P[a] && P[a].bricks) data[a] = { total: P[a].bricks.length, dead: encodeDeadBitset(P[a].bricks) };
+    }
+    return data;
+  }
+  /** Restaura los costados de la armadura (antes solo se guardaba el frente). */
+  function restoreL8ArmorSide(P, a) {
+    const packs = l8AnglePacks;
+    if (!P || !packs || !packs.restoring) return;
+    const saved = packs.restoreData || {};
+    let kill = null;
+    if (saved[a] && saved[a].total > 0 && saved[a].dead) {
+      const d = saved[a];
+      const mask = decodeDeadBitset(d.dead, d.total);
+      kill = (i) => !!mask[Math.min(d.total - 1, Math.floor(i * d.total / P.bricks.length))];
+    } else if (saved.legacyFront != null) {
+      // Guardado de una versión anterior: solo conservaba el frente.
+      const frac = saved.legacyFront;
+      const target = Math.round(P.bricks.length * frac);
+      let removed = 0;
+      const toRemove = P.bricks.length - target;
+      kill = (i) => {
+        const want = Math.floor((i + 1) * toRemove / Math.max(1, P.bricks.length));
+        if (want > removed) { removed++; return true; }
+        return false;
+      };
+    }
+    if (!kill) return;
+    const g = P.grid;
+    for (let i = 0; i < P.bricks.length; i++) {
+      if (!kill(i)) continue;
+      const br = P.bricks[i];
+      br.alive = false; br.falling = false; br.settled = false;
+      if (g) {
+        for (const c of brickCells(br)) {
+          const gi = c.iy * P.cols + c.ix;
+          if (gi >= 0 && gi < g.length && g[gi] === i) g[gi] = -1;
+        }
+      }
+    }
+    if (P.brickLayer) {
+      const lc = P.brickLayer.getContext('2d');
+      lc.setTransform(dpr, 0, 0, dpr, 0, 0);
+      lc.clearRect(0, 0, W, H);
+      for (const br of P.bricks) {
+        if (!br.alive || br.falling || br.settled) continue;
+        lc.fillStyle = br.color;
+        lc.fillRect(br.baseX - 0.55, br.baseY - 0.55, br.w + 1.1, br.h + 1.1);
+      }
+    }
+  }
+
   // Vigilante: cubre cambios de ángulo, pérdida de vida, carga de partida o transiciones
   // donde nadie llamó a maybeWin justo al cruzar el umbral.
   setInterval(() => {
@@ -2565,6 +2652,7 @@
       if (l8HeadCheckAuto()) return;
       // L8 pecho: ≤20% restante (3 ángulos juntos) → revienta lo que queda y pasa a armadura
       if (l8ChestCheckAuto()) return;
+      if (l8ArmorCheckDone()) return;
       // Torso: if ≤50% remaining, keep playing until cleared (no early win)
       return;
     }
@@ -2586,8 +2674,10 @@
       return;
     }
     if (level().queenBoss && l8Phase === 'torso' && l8TorsoStage === 'armor') {
+      if (l8ArmorCheckDone()) return;
       if (l8OtherAnglesHaveBricks()) return;
       if (l8TorsoAngleTotals().live > 0) return;
+      if (l8AnglePacks && l8AnglePacks.restoring) return;
     }
     // L6: wave 1 clear → finishOutro → l6PhaseTransition (camera + waves 2–3).
     // After wave 2+, wait for remaining pawn spawns before rook phase.
@@ -4884,6 +4974,7 @@
         const rp = buildL8SidePackFromImage(mode, 'right', l8QueenRightImg);
         if (rp && l8AnglePacks && l8AnglePacks.buildId === buildId) {
           l8AnglePacks.right = rp;
+          if (mode === 'armor') restoreL8ArmorSide(rp, 'right');
         }
       }
       setTimeout(() => {
@@ -4892,7 +4983,14 @@
           const lp = buildL8SidePackFromImage(mode, 'left', l8QueenLeftImg);
           if (lp && l8AnglePacks && l8AnglePacks.buildId === buildId) {
             l8AnglePacks.left = lp;
+          if (mode === 'armor') restoreL8ArmorSide(lp, 'left');
           }
+        }
+        if (l8AnglePacks && l8AnglePacks.buildId === buildId && l8AnglePacks.restoring) {
+          l8AnglePacks.restoring = false;
+          l8AnglePacks.restoreData = null;
+          refreshTotalStructureCount();
+          updateHud();
         }
       }, 24);
     }, 16);
@@ -5131,7 +5229,7 @@
     brickLayer = null;
     applyL8ArmorFeel();
     hint.classList.add('show');
-    hint.innerHTML = '<strong>¡El resto!</strong><span>Rompe toda la armadura blanca</span>';
+    hint.innerHTML = '<strong>¡El resto!</strong><span>Destruye la armadura blanca</span>';
     clearTimeout(window.__hintHide);
     window.__hintHide = setTimeout(() => {
       if (launched && !gameOver && !paused) hint.classList.remove('show');
@@ -11566,7 +11664,9 @@
       rebuildBrickLayerAlive();
       refreshTotalStructureCount();
       updateHud();
-      if (live <= 0 && !l8SpawnBusy && bricks.length > 0 && !l8OtherAnglesHaveBricks()) setTimeout(() => beginL8FinaleCinematic(), 40);
+      if (live <= 0 && !l8SpawnBusy && bricks.length > 0 && !l8OtherAnglesHaveBricks()) {
+        if (!l8ArmorCheckDone()) setTimeout(() => beginL8FinaleCinematic(), 40);
+      }
       else maybeWin();
     } else {
       drawBrickToLayer(br);
@@ -15181,6 +15281,7 @@
         torsoStage: l8TorsoStage === 'armor' ? 'armor' : 'chest',
         total: frontArr ? frontArr.length : 0,
         dead: encodeDeadBitset(frontArr || []),
+        ...(l8TorsoStage === 'armor' && l8AnglePacks && !l8Finale && !l8Skel ? { armorAngles: captureL8ArmorSides() } : {}),
       };
     }
     if (l8Phase === 'fade') {
@@ -15271,6 +15372,14 @@
         const S = await spawnL8RestArmor();
         if (S) {
           if (boss.dead) applyDeadBitsetToStructure(S, boss.dead, boss.total);
+          if (boss.dead && l8AnglePacks && l8AnglePacks.mode === 'armor') {
+            const frontLive = S.bricks.filter(br => br.alive && !br.falling && !br.settled).length;
+            l8AnglePacks.restoreData = boss.armorAngles
+              ? { ...boss.armorAngles }
+              : { legacyFront: frontLive / Math.max(1, S.bricks.length) };
+            l8AnglePacks.restoring = true;
+            for (const a of ['left', 'right']) if (l8AnglePacks[a]) restoreL8ArmorSide(l8AnglePacks[a], a);
+          }
           l8TorsoStartCount = S.bricks.length;
           structureStartCount = S.bricks.length;
           S.structureStartCount = S.bricks.length;
